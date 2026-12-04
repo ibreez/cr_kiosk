@@ -4,7 +4,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { devices, deviceTokens, roles, users } from '../db/schema.ts';
 import { getOrCreateUser } from '../db/seed.ts';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { adminAuth, isAllowedAdmin } from '../lib/firebase-admin.ts';
 
 export interface AuthenticatedUser {
   id: string;
@@ -54,8 +54,15 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
     return res.status(401).json({ error: 'Unauthorized: Empty bearer token' });
   }
 
+  const decoded = await adminAuth.verifyIdToken(token).catch(() => null);
+  if (!decoded) {
+    return res.status(401).json({ error: 'Unauthorized: Invalid or expired session token' });
+  }
+  if (req.app.locals.requireAdminAllowlist && !isAllowedAdmin(decoded)) {
+    return res.status(403).json({ error: 'This Google account is not authorized to access the admin dashboard.' });
+  }
+
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
     const email = decoded.email || `${decoded.uid}@unknown.local`;
     const dbUser = await getOrCreateUser(decoded.uid, email, decoded.name);
     if (!dbUser.isActive) {
@@ -78,8 +85,8 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
 
     next();
   } catch (error) {
-    console.error('Firebase token verification error:', error);
-    return res.status(401).json({ error: 'Unauthorized: Invalid or expired session token' });
+    console.error('Administrator profile lookup failed:', error);
+    return res.status(500).json({ error: 'Unable to load administrator account' });
   }
 };
 

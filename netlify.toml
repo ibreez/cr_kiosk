@@ -1,2 +1,11 @@
 [build.environment]
   SECRETS_SCAN_OMIT_KEYS = "DEFAULT_TIMEZONE,S3_REGION"
+
+[dev]
+  command = "bun run vite --port 5173 --strictPort"
+  targetPort = 5173
+
+[[redirects]]
+  from = "/player"
+  to = "/index.html"
+  status = 200

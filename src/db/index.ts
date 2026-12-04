@@ -1,4 +1,6 @@
+import { getDatabase } from '@netlify/database';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle as drizzleNetlify } from 'drizzle-orm/netlify-db';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
 
@@ -24,5 +26,6 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-const pool = createPool();
-export const db = drizzle(pool, { schema });
+export const db = process.env.NETLIFY_DB_URL
+  ? drizzleNetlify({ client: getDatabase(), schema })
+  : drizzle({ client: createPool(), schema });

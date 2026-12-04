@@ -10,6 +10,14 @@
 
 ## 2. Production Deployment & Object Storage (Cloudflare R2 / AWS S3)
 
+### Netlify
+
+Netlify serves the Vite build from `dist` and runs the Express API and Socket.IO on Netlify Server. The `/player` rewrite serves the frontend without intercepting API requests. Netlify Database applies the migrations in `netlify/database/migrations` at deploy time.
+
+Keep Firebase Google sign-in enabled. `ADMIN_ALLOWED_EMAILS` is a comma-separated list of verified Google account emails permitted to access the admin API. On an empty database, have the intended super administrator sign in before adding other accounts to the list. Use the existing R2/S3 configuration for durable media; Netlify Server's filesystem is not suitable for local media storage.
+
+### Standalone Hosting
+
 1. Set environment variables in production (never commit secrets):
    - `STORAGE_PROVIDER=r2` (or `s3`)
    - `S3_ENDPOINT=https://<account_id>.r2.cloudflarestorage.com`

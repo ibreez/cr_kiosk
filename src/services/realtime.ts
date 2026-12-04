@@ -9,7 +9,7 @@ import {
   deviceSyncLogs,
   publishJobs,
 } from '../db/schema.ts';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { adminAuth, isAllowedAdmin } from '../lib/firebase-admin.ts';
 import { verifyDeviceBearerToken } from '../middleware/auth.ts';
 
 let ioInstance: SocketIOServer | null = null;
@@ -19,7 +19,7 @@ export function getIO(): SocketIOServer | null {
   return ioInstance;
 }
 
-export function initRealtimeServer(httpServer: HttpServer): SocketIOServer {
+export function initRealtimeServer(httpServer: HttpServer, { onNetlify = false } = {}): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
     path: '/socket.io',
     destroyUpgrade: false,
@@ -50,6 +50,9 @@ export function initRealtimeServer(httpServer: HttpServer): SocketIOServer {
 
       if (auth?.token) {
         const decoded = await adminAuth.verifyIdToken(auth.token);
+        if (onNetlify && !isAllowedAdmin(decoded)) {
+          return next(new Error('Unauthorized admin socket token'));
+        }
         socket.data.clientType = 'admin';
         socket.data.uid = decoded.uid;
         socket.data.email = decoded.email;
@@ -227,7 +230,7 @@ export function initRealtimeServer(httpServer: HttpServer): SocketIOServer {
   });
 
   // Periodic stale heartbeat sweeper
-  if (!sweeperInterval) {
+  if (!onNetlify && !sweeperInterval) {
     sweeperInterval = setInterval(async () => {
       try {
         const settingRow = await db
