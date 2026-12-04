@@ -1,0 +1,6 @@
+{
+  "name": "BistroScreen Signage CMS",
+  "description": "Restaurant Digital Signage CMS & Android Kiosk Player for managing media, playlists, schedules, and live kiosk displays.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
