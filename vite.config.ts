@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'BistroScreen Signage & Kiosk',
-          short_name: 'BistroScreen',
+          name: 'CR Kiosk',
+          short_name: 'CRKIOSK',
           description: 'Restaurant Digital Signage CMS & Offline-Capable Android Kiosk Player.',
           theme_color: '#12110E',
           background_color: '#12110E',
