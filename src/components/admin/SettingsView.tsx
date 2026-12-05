@@ -32,7 +32,27 @@ interface SettingsPayload {
   storage: {
     provider: string;
     bucketConfigured: boolean;
+    serverless?: boolean;
+    persistentMediaReady?: boolean;
+    signingSecretConfigured?: boolean;
+    credentialWarning?: string | null;
   };
+}
+
+interface StorageDiagnosticResult {
+  ok: boolean;
+  provider: string;
+  bucket: string | null;
+  endpoint: string | null;
+  region: string;
+  credentialWarning: string | null;
+  keyCountSample: number | null;
+  latencyMs: number;
+  errorName: string | null;
+  errorCode: string | null;
+  httpStatusCode: number | null;
+  errorMessage: string | null;
+  checkedAt: string;
 }
 
 export const SettingsView: React.FC<{
@@ -55,6 +75,8 @@ export const SettingsView: React.FC<{
   const [outletName, setOutletName] = useState('');
   const [outletCode, setOutletCode] = useState('');
   const [outletAddress, setOutletAddress] = useState('');
+  const [storageDiag, setStorageDiag] = useState<StorageDiagnosticResult | null>(null);
+  const [testingStorage, setTestingStorage] = useState(false);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -155,15 +177,39 @@ export const SettingsView: React.FC<{
     }
   };
 
+  const testStorageConnection = async () => {
+    setTestingStorage(true);
+    try {
+      const result = await apiFetch<StorageDiagnosticResult>('/api/diagnostics/storage');
+      setStorageDiag(result);
+      if (result.ok) {
+        onToast(
+          result.provider === 'local'
+            ? 'Local storage mode is active.'
+            : `Connected to bucket "${result.bucket}" (${result.latencyMs} ms).`,
+          'success'
+        );
+      } else {
+        onToast(result.errorMessage || 'Storage bucket check failed', 'error');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Storage diagnostic check failed', 'error');
+    } finally {
+      setTestingStorage(false);
+    }
+  };
+
   if (!settings) {
-    return <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-white" />;
+    return <div className="h-64 animate-pulse rounded-2xl border border-zinc-200 bg-white" />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-semibold text-slate-900">System Settings & Governance</h2>
-        <p className="mt-0.5 text-xs text-slate-500">
+        <h2 className="font-display text-2xl font-bold tracking-tight text-zinc-900">
+          System Settings & Governance
+        </h2>
+        <p className="mt-0.5 text-xs text-zinc-500">
           Manage restaurant outlets, kiosk security PIN, heartbeat thresholds, team roles, and audit
           logs.
         </p>
@@ -172,13 +218,13 @@ export const SettingsView: React.FC<{
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Restaurant Profile */}
         <Card className="p-5">
-          <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
-            <Building2 className="h-4 w-4 text-slate-500" />
-            <h3 className="text-sm font-semibold text-slate-900">Restaurant & Playback Defaults</h3>
+          <div className="flex items-center gap-2 border-b border-zinc-100 pb-3">
+            <Building2 className="h-4 w-4 text-zinc-400" />
+            <h3 className="font-display text-[15px] font-semibold text-zinc-900">Restaurant & Playback Defaults</h3>
           </div>
-          <form onSubmit={saveProfile} className="mt-4 space-y-3">
+          <form onSubmit={saveProfile} className="mt-4 space-y-3.5">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Brand Name</label>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">Brand Name</label>
               <Input
                 value={brandName}
                 onChange={(e) => setBrandName(e.target.value)}
@@ -188,7 +234,7 @@ export const SettingsView: React.FC<{
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Timezone</label>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">Timezone</label>
                 <Input
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
@@ -197,7 +243,7 @@ export const SettingsView: React.FC<{
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
                   Default Slide Duration (s)
                 </label>
                 <Input
@@ -211,7 +257,7 @@ export const SettingsView: React.FC<{
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
                 Default Transition
               </label>
               <Select
@@ -233,13 +279,13 @@ export const SettingsView: React.FC<{
 
         {/* Kiosk Security & Sync */}
         <Card className="p-5">
-          <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
-            <Shield className="h-4 w-4 text-slate-500" />
-            <h3 className="text-sm font-semibold text-slate-900">Kiosk PIN & Sync Rules</h3>
+          <div className="flex items-center gap-2 border-b border-zinc-100 pb-3">
+            <Shield className="h-4 w-4 text-zinc-400" />
+            <h3 className="font-display text-[15px] font-semibold text-zinc-900">Kiosk PIN & Sync Rules</h3>
           </div>
-          <form onSubmit={saveKioskSecurity} className="mt-4 space-y-3">
+          <form onSubmit={saveKioskSecurity} className="mt-4 space-y-3.5">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
                 New Hidden Kiosk Admin PIN (4–8 digits, default 2580)
               </label>
               <Input
@@ -253,7 +299,7 @@ export const SettingsView: React.FC<{
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
                   Stale Heartbeat Timeout (sec)
                 </label>
                 <Input
@@ -266,7 +312,7 @@ export const SettingsView: React.FC<{
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
                   Download Concurrency Limit
                 </label>
                 <Input
@@ -279,13 +325,72 @@ export const SettingsView: React.FC<{
                 />
               </div>
             </div>
-            <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              <HardDrive className="h-4 w-4 text-slate-400" />
-              <span>
-                Active Media Storage Provider:{' '}
-                <strong className="font-mono uppercase">{settings.storage.provider}</strong> (Signed
-                URL TTL {settings.kioskSecurity.signedUrlTtlSec}s)
-              </span>
+            <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-2.5 text-xs text-zinc-600">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <HardDrive className="h-4 w-4 text-zinc-400 shrink-0" />
+                  <span>
+                    Active Media Storage Provider:{' '}
+                    <strong className="font-mono uppercase text-zinc-900">
+                      {settings.storage.provider}
+                    </strong>{' '}
+                    (Signed URL TTL {settings.kioskSecurity.signedUrlTtlSec}s)
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={testingStorage}
+                  onClick={testStorageConnection}
+                >
+                  {testingStorage ? 'Testing...' : 'Test Bucket Connection'}
+                </Button>
+              </div>
+              {settings.storage.credentialWarning && (
+                <p className="text-rose-700 font-medium">{settings.storage.credentialWarning}</p>
+              )}
+              {storageDiag && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-[11px] ${
+                    storageDiag.ok
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                      : 'border-rose-200 bg-rose-50 text-rose-900'
+                  }`}
+                >
+                  {storageDiag.ok ? (
+                    <p>
+                      ListObjectsV2 succeeded ({storageDiag.latencyMs} ms) on{' '}
+                      <span className="font-mono">{storageDiag.bucket || 'local'}</span>
+                      {storageDiag.keyCountSample !== null
+                        ? ` · ${storageDiag.keyCountSample} sample object(s)`
+                        : ''}
+                    </p>
+                  ) : (
+                    <div className="space-y-0.5">
+                      <p className="font-semibold">
+                        {storageDiag.errorName || 'Connection Error'}
+                        {storageDiag.httpStatusCode ? ` (HTTP ${storageDiag.httpStatusCode})` : ''}
+                        {storageDiag.errorCode ? ` · ${storageDiag.errorCode}` : ''}
+                      </p>
+                      <p>{storageDiag.errorMessage}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+              {settings.storage.serverless && !settings.storage.persistentMediaReady && (
+                <p className="text-amber-700">
+                  Serverless mode detected with local storage. Configure Cloudflare R2 or AWS S3
+                  environment variables so uploaded media persists across deployments and supports
+                  videos larger than 6 MB.
+                </p>
+              )}
+              {settings.storage.serverless && settings.storage.signingSecretConfigured === false && (
+                <p className="text-amber-700">
+                  Set <code className="font-mono">MEDIA_SIGNING_SECRET</code> in Netlify environment
+                  variables for consistent signed URLs and device pairing across serverless instances.
+                </p>
+              )}
             </div>
             {isSuperAdmin && (
               <Button type="submit" variant="primary" size="sm">
@@ -298,22 +403,28 @@ export const SettingsView: React.FC<{
 
       {/* Multi-Outlet Branches */}
       <Card className="p-5 space-y-4">
-        <h3 className="text-sm font-semibold text-slate-900">Restaurant Outlets</h3>
+        <h3 className="font-display text-[15px] font-semibold text-zinc-900">Restaurant Outlets</h3>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {settings.outlets.map((o) => (
-            <div key={o.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-              <p className="font-semibold text-slate-900">{o.name}</p>
-              <p className="mt-0.5 font-mono text-slate-500">
+            <div
+              key={o.id}
+              className="rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 text-xs"
+            >
+              <p className="font-semibold text-zinc-900">{o.name}</p>
+              <p className="mt-0.5 font-mono text-zinc-500">
                 {o.code} · {o.timezone}
               </p>
-              {o.address && <p className="mt-1 text-slate-500">{o.address}</p>}
+              {o.address && <p className="mt-1 text-zinc-500">{o.address}</p>}
             </div>
           ))}
         </div>
         {isSuperAdmin && (
-          <form onSubmit={addOutlet} className="flex flex-wrap items-end gap-3 border-t border-slate-200 pt-4">
+          <form
+            onSubmit={addOutlet}
+            className="flex flex-wrap items-end gap-3 border-t border-zinc-100 pt-4"
+          >
             <div className="flex-1 min-w-[180px]">
-              <label className="block text-xs font-medium text-slate-700 mb-1">Outlet Name</label>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">Outlet Name</label>
               <Input
                 placeholder="e.g. Hulhumalé Beach Branch"
                 value={outletName}
@@ -322,7 +433,7 @@ export const SettingsView: React.FC<{
               />
             </div>
             <div className="w-36">
-              <label className="block text-xs font-medium text-slate-700 mb-1">Outlet Code</label>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">Outlet Code</label>
               <Input
                 placeholder="HUL-02"
                 value={outletCode}
@@ -331,7 +442,7 @@ export const SettingsView: React.FC<{
               />
             </div>
             <div className="flex-1 min-w-[180px]">
-              <label className="block text-xs font-medium text-slate-700 mb-1">Address</label>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">Address</label>
               <Input
                 placeholder="Optional street address"
                 value={outletAddress}
@@ -348,16 +459,19 @@ export const SettingsView: React.FC<{
       {/* Team RBAC & Audit Logs */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="overflow-hidden">
-          <div className="flex items-center gap-2 border-b border-slate-200 px-5 py-4">
-            <Users className="h-4 w-4 text-slate-500" />
-            <h3 className="text-sm font-semibold text-slate-900">Team Access & Roles</h3>
+          <div className="flex items-center gap-2 border-b border-zinc-100 bg-zinc-50/70 px-5 py-4">
+            <Users className="h-4 w-4 text-zinc-400" />
+            <h3 className="font-display text-[15px] font-semibold text-zinc-900">Team Access & Roles</h3>
           </div>
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-zinc-100">
             {settings.users.map((u) => (
-              <li key={u.id} className="flex items-center justify-between gap-3 px-5 py-3 text-xs">
+              <li
+                key={u.id}
+                className="flex items-center justify-between gap-3 px-5 py-3 text-xs transition-colors hover:bg-zinc-50/70"
+              >
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-slate-900">{u.displayName || u.email}</p>
-                  <p className="truncate text-slate-500">
+                  <p className="truncate font-medium text-zinc-900">{u.displayName || u.email}</p>
+                  <p className="truncate text-zinc-500">
                     {u.email} · Last login {formatRelativeTime(u.lastLoginAt)}
                   </p>
                 </div>
@@ -375,7 +489,7 @@ export const SettingsView: React.FC<{
                     ))}
                   </Select>
                 ) : (
-                  <span className="font-mono text-slate-600">{u.roleName}</span>
+                  <span className="font-mono text-zinc-600">{u.roleName}</span>
                 )}
               </li>
             ))}
@@ -383,19 +497,22 @@ export const SettingsView: React.FC<{
         </Card>
 
         <Card className="overflow-hidden">
-          <div className="border-b border-slate-200 px-5 py-4 text-sm font-semibold text-slate-900">
+          <div className="border-b border-zinc-100 bg-zinc-50/70 px-5 py-4 text-sm font-semibold text-zinc-900">
             Security & Audit Trail
           </div>
-          <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+          <ul className="max-h-80 divide-y divide-zinc-100 overflow-y-auto">
             {activityLogs.map((log) => (
-              <li key={log.id} className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs">
+              <li
+                key={log.id}
+                className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs transition-colors hover:bg-zinc-50/70"
+              >
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-slate-900">{log.action}</p>
-                  <p className="truncate text-slate-500">
+                  <p className="truncate font-medium text-zinc-900">{log.action}</p>
+                  <p className="truncate text-zinc-500">
                     {log.actorEmail || 'System'} · {log.entityType}
                   </p>
                 </div>
-                <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                <span className="font-mono text-[11px] text-zinc-400 tabular-nums shrink-0">
                   {formatRelativeTime(log.createdAt)}
                 </span>
               </li>

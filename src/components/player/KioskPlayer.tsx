@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Maximize2, RefreshCw, Tv, Wifi, WifiOff } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
 import {
   clearAllKioskMediaCache,
   clearKioskCredentials,
@@ -23,6 +24,7 @@ import { Button, Card, Input } from '../ui/Primitives';
 
 export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk }) => {
   const isOnline = useOnlineStatus();
+  const wakeLockStatus = useScreenWakeLock(true);
   const [credentials, setCredentials] = useState<KioskCredentials | null>(null);
   const [booting, setBooting] = useState(true);
 
@@ -56,6 +58,19 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
   const socketRef = useRef<Socket | null>(null);
   const syncInFlightRef = useRef(false);
   const objectUrlsRef = useRef<string[]>([]);
+  const activePlaylistRef = useRef<ManifestPlaylist | null>(null);
+  const currentIndexRef = useRef(0);
+  const lastSyncedManifestVersionRef = useRef<string | null>(null);
+  const lastSyncSucceededRef = useRef(false);
+  const [mediaReloadNonce, setMediaReloadNonce] = useState(0);
+
+  useEffect(() => {
+    activePlaylistRef.current = activePlaylist;
+  }, [activePlaylist]);
+
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+  }, [currentIndex]);
 
   // Cleanup blob URLs on unmount
   useEffect(() => {
@@ -225,10 +240,13 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
 
   // Sync manifest atomically without interrupting current playback
   const syncManifest = useCallback(
-    async (publishJobId?: string) => {
+    async (publishJobId?: string, forceReport = false) => {
       if (!credentials || syncInFlightRef.current) return;
       syncInFlightRef.current = true;
       setSyncingNow(true);
+
+      let targetPlaylistId: string | undefined;
+      let targetVersion = 0;
 
       try {
         const res = await fetch('/api/player/manifest', {
@@ -250,40 +268,75 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
         const targetPl = nextManifest.effective.playlistId
           ? nextManifest.playlistsById[nextManifest.effective.playlistId]
           : null;
-        const targetVersion = targetPl?.version ?? 0;
+        targetPlaylistId = targetPl?.id;
+        targetVersion = targetPl?.version ?? 0;
 
-        await reportSyncStatus(credentials, {
-          publishJobId,
-          playlistId: targetPl?.id,
-          targetVersion,
-          status: 'downloading',
-        });
+        const manifestChanged =
+          nextManifest.manifestVersion !== lastSyncedManifestVersionRef.current;
 
-        const stats = await synchronizeManifestAtomically(nextManifest, (prog) => {
-          reportSyncStatus(credentials, {
-            publishJobId,
-            playlistId: targetPl?.id,
-            targetVersion,
-            status: 'downloading',
-            ...prog,
-          });
-        });
+        const stats = await synchronizeManifestAtomically(
+          nextManifest,
+          (prog) => {
+            reportSyncStatus(credentials, {
+              publishJobId,
+              playlistId: targetPlaylistId,
+              targetVersion,
+              status: 'downloading',
+              ...prog,
+            });
+          },
+          credentials.deviceToken
+        );
 
-        // Commit updated manifest in state only after all files verified
+        // Always commit manifest so cached items and online streams play immediately
         setManifest(nextManifest);
-        setLastSyncText(new Date().toLocaleTimeString());
 
-        await reportSyncStatus(credentials, {
-          publishJobId,
-          playlistId: targetPl?.id,
-          targetVersion,
-          status: 'completed',
-          ...stats,
-        });
+        if (stats.failedCount > 0) {
+          lastSyncSucceededRef.current = false;
+          setLastSyncText('Partial (Online)');
+          await reportSyncStatus(credentials, {
+            publishJobId,
+            playlistId: targetPlaylistId,
+            targetVersion,
+            status: 'failed',
+            filesTotal: stats.filesTotal,
+            filesDownloaded: stats.filesDownloaded,
+            bytesDownloaded: stats.bytesDownloaded,
+            errorMessage: stats.errors
+              .map((e) => `${e.title}: ${e.error}`)
+              .join('; ')
+              .slice(0, 480),
+          });
+        } else {
+          const shouldReportCompleted =
+            forceReport ||
+            Boolean(publishJobId) ||
+            manifestChanged ||
+            !lastSyncSucceededRef.current ||
+            stats.filesDownloaded > 0;
+
+          lastSyncedManifestVersionRef.current = nextManifest.manifestVersion;
+          lastSyncSucceededRef.current = true;
+          setLastSyncText(new Date().toLocaleTimeString());
+
+          if (shouldReportCompleted) {
+            await reportSyncStatus(credentials, {
+              publishJobId,
+              playlistId: targetPlaylistId,
+              targetVersion,
+              status: 'completed',
+              filesTotal: stats.filesTotal,
+              filesDownloaded: stats.filesDownloaded,
+              bytesDownloaded: stats.bytesDownloaded,
+            });
+          }
+        }
       } catch (err) {
+        lastSyncSucceededRef.current = false;
         await reportSyncStatus(credentials, {
           publishJobId,
-          targetVersion: 0,
+          playlistId: targetPlaylistId,
+          targetVersion,
           status: 'failed',
           errorMessage: err instanceof Error ? err.message : 'Sync failed',
         });
@@ -360,17 +413,27 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
       if (!credentials) return;
       let status: 'acknowledged' | 'failed' = 'acknowledged';
       let resultMessage = 'Executed';
+      let shouldReloadAfterAck = false;
 
       try {
-        if (cmd.commandType === 'sync' || cmd.commandType === 'change_playlist' || cmd.commandType === 'emergency_promo' || cmd.commandType === 'clear_emergency') {
-          await syncManifest();
+        if (
+          cmd.commandType === 'sync' ||
+          cmd.commandType === 'change_playlist' ||
+          cmd.commandType === 'emergency_promo' ||
+          cmd.commandType === 'clear_emergency'
+        ) {
+          await syncManifest(undefined, true);
         } else if (cmd.commandType === 'restart_playback') {
           setCurrentIndex(0);
+          setMediaReloadNonce((n) => n + 1);
         } else if (cmd.commandType === 'clear_cache') {
           await clearAllKioskMediaCache();
-          await syncManifest();
+          lastSyncedManifestVersionRef.current = null;
+          lastSyncSucceededRef.current = false;
+          await syncManifest(undefined, true);
         } else if (cmd.commandType === 'reboot_app') {
-          window.location.reload();
+          shouldReloadAfterAck = true;
+          resultMessage = 'Reloading kiosk application';
         } else if (cmd.commandType === 'test_command') {
           resultMessage = String(cmd.payload?.message || 'Test command acknowledged');
         }
@@ -395,61 +458,36 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
           body: JSON.stringify({ status, resultMessage }),
         }).catch(() => undefined);
       }
+
+      if (shouldReloadAfterAck) {
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration().catch(() => undefined);
+          await reg?.update().catch(() => undefined);
+        }
+        window.location.reload();
+      }
     },
     [credentials, syncManifest]
   );
 
-  // Connect Socket.IO + HTTP fallback polling + Heartbeat
+  // Connect Socket.IO (when supported) + HTTP fallback polling + Heartbeat
   useEffect(() => {
     if (!credentials) return;
 
-    const socket = io({
-      path: '/socket.io',
-      auth: {
-        role: 'device',
-        deviceToken: credentials.deviceToken,
-      },
-      reconnection: true,
-      reconnectionDelay: 2000,
-    });
+    let cancelled = false;
+    let socket: Socket | null = null;
+    let hbInterval: number | null = null;
 
-    socketRef.current = socket;
-
-    socket.on('connect', () => {
-      setSocketConnected(true);
-      syncManifest();
-    });
-
-    socket.on('disconnect', () => {
-      setSocketConnected(false);
-    });
-
-    socket.on('playlist:publish', (payload: { publishJobId?: string }) => {
-      syncManifest(payload?.publishJobId);
-    });
-
-    socket.on('device:command', (cmd: { commandId: string; commandType: string; payload?: Record<string, unknown> }) => {
-      executeCommand(cmd);
-    });
-
-    socket.on('device:token_revoked', async () => {
-      await clearKioskCredentials();
-      setCredentials(null);
-      setManifest(null);
-    });
-
-    // Initial sync
-    syncManifest();
-
-    // Heartbeat & fallback polling every 30s
-    const hbInterval = window.setInterval(async () => {
+    const runHttpPollCycle = async () => {
       const storage = await estimateStorageUsageMb();
       if (storage) setStorageStats(storage);
-      const currentItemTitle = activePlaylist?.items[currentIndex]?.title;
+      const pl = activePlaylistRef.current;
+      const idx = currentIndexRef.current;
+      const currentItemTitle = pl?.items[idx]?.title;
 
       const hbPayload = {
         currentMediaItem: currentItemTitle,
-        currentPlaylistVersion: activePlaylist?.version ?? 0,
+        currentPlaylistVersion: pl?.version ?? 0,
         availableStorageMb: storage?.availableMb,
         usedStorageMb: storage?.usedMb,
         screenResolution: `${window.screen.width}x${window.screen.height}`,
@@ -457,10 +495,9 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
         appVersion: 'PWA-1.0.0',
       };
 
-      if (socket.connected) {
+      if (socket?.connected) {
         socket.emit('device:heartbeat', hbPayload);
       } else if (navigator.onLine) {
-        // HTTP fallback when WebSocket is disconnected
         await fetch('/api/player/heartbeat', {
           method: 'POST',
           headers: {
@@ -470,12 +507,22 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
           body: JSON.stringify(hbPayload),
         }).catch(() => undefined);
 
+        let syncedViaCommand = false;
         const cmdRes = await fetch('/api/player/commands', {
           headers: { Authorization: `Bearer ${credentials.deviceToken}` },
         }).catch(() => null);
         if (cmdRes?.ok) {
           const cmdData = await cmdRes.json();
           for (const cmd of cmdData.commands || []) {
+            if (
+              cmd.commandType === 'sync' ||
+              cmd.commandType === 'change_playlist' ||
+              cmd.commandType === 'emergency_promo' ||
+              cmd.commandType === 'clear_emergency' ||
+              cmd.commandType === 'clear_cache'
+            ) {
+              syncedViaCommand = true;
+            }
             await executeCommand({
               commandId: cmd.id,
               commandType: cmd.commandType,
@@ -483,16 +530,80 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
             });
           }
         }
-        await syncManifest();
+        if (!syncedViaCommand) {
+          await syncManifest();
+        }
       }
-    }, 30000);
+    };
+
+    (async () => {
+      let realtimeSupported = true;
+      try {
+        const healthRes = await fetch('/api/health', { cache: 'no-store' });
+        if (healthRes.ok) {
+          const health = (await healthRes.json()) as { realtime?: boolean };
+          realtimeSupported = health.realtime !== false;
+        }
+      } catch {
+        realtimeSupported = false;
+      }
+
+      if (cancelled) return;
+
+      if (realtimeSupported) {
+        socket = io({
+          path: '/socket.io',
+          auth: {
+            role: 'device',
+            deviceToken: credentials.deviceToken,
+          },
+          reconnection: true,
+          reconnectionDelay: 2000,
+        });
+
+        socketRef.current = socket;
+
+        socket.on('connect', () => {
+          setSocketConnected(true);
+          syncManifest();
+        });
+
+        socket.on('disconnect', () => {
+          setSocketConnected(false);
+        });
+
+        socket.on('playlist:publish', (payload: { publishJobId?: string }) => {
+          syncManifest(payload?.publishJobId);
+        });
+
+        socket.on(
+          'device:command',
+          (cmd: { commandId: string; commandType: string; payload?: Record<string, unknown> }) => {
+            executeCommand(cmd);
+          }
+        );
+
+        socket.on('device:token_revoked', async () => {
+          await clearKioskCredentials();
+          setCredentials(null);
+          setManifest(null);
+        });
+      }
+
+      // Initial sync & heartbeat
+      await runHttpPollCycle();
+
+      // Poll every 15s in serverless mode, or 30s when Socket.IO is active
+      hbInterval = window.setInterval(runHttpPollCycle, realtimeSupported ? 30000 : 15000);
+    })();
 
     return () => {
-      window.clearInterval(hbInterval);
-      socket.disconnect();
+      cancelled = true;
+      if (hbInterval !== null) window.clearInterval(hbInterval);
+      socket?.disconnect();
       socketRef.current = null;
     };
-  }, [credentials, executeCommand, syncManifest, activePlaylist, currentIndex]);
+  }, [credentials, executeCommand, syncManifest]);
 
   // Slide advancement for images
   const playlistItems = useMemo(() => activePlaylist?.items || [], [activePlaylist]);
@@ -562,13 +673,13 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
   // Pairing Screen (shown only when device is not yet paired)
   if (!credentials) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between p-6">
+      <div className="bs-ink-login min-h-screen text-slate-100 flex flex-col justify-between p-6">
         <header className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-600 text-white">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white -rotate-6 shadow-[3px_3px_0_0_rgba(255,255,255,0.2)]">
               <Tv className="h-5 w-5" />
             </div>
-            <span className="text-base font-semibold text-white">BistroScreen Kiosk Player</span>
+            <span className="font-display text-lg font-bold tracking-tight text-white">BistroScreen Kiosk Player</span>
           </div>
           <div className="flex items-center gap-3">
             <PWAInstallButton variant="dark" />
@@ -579,9 +690,9 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
         </header>
 
         <main className="mx-auto my-auto w-full max-w-xl py-10">
-          <Card className="border-slate-800 bg-slate-900 p-8 text-slate-100">
-            <h1 className="text-xl font-semibold text-white">Pair This Display</h1>
-            <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
+          <Card className="bs-card-dark bs-rise !border-white/10 p-9 text-slate-100">
+            <h1 className="font-display text-3xl font-bold leading-tight tracking-tight text-white">Pair This Display</h1>
+            <p className="mt-2 text-xs text-slate-400 leading-relaxed">
               Approve this display inside the Admin CMS under <strong>Devices</strong> using the
               pairing code below. Once approved, playback starts automatically and caches media for
               offline use.
@@ -589,14 +700,14 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
 
             <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-                <p className="text-xs text-slate-400">Device ID</p>
+                <p className="bs-eyebrow text-slate-400">Device ID</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-white">
                   {deviceCode || 'Generating...'}
                 </p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-                <p className="text-xs text-slate-400">Pairing Code</p>
-                <p className="mt-1 font-mono text-2xl font-bold tracking-widest text-teal-400">
+                <p className="bs-eyebrow text-slate-400">Pairing Code</p>
+                <p className="mt-1 font-mono text-3xl font-bold tracking-[0.3em] text-teal-400 [text-shadow:0_0_24px_rgba(255,127,54,0.55)]">
                   {pairingCode || '••••••'}
                 </p>
               </div>
@@ -631,7 +742,7 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
           </Card>
         </main>
 
-        <footer className="text-center text-xs text-slate-500">
+        <footer className="bs-eyebrow text-center !text-[10px] text-slate-500">
           Android PWA Kiosk Mode · Offline Cache Enabled
         </footer>
       </div>
@@ -675,29 +786,41 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
         >
           {currentItem.mediaType === 'video' ? (
             <video
-              key={`${currentItem.itemId}-${currentIndex}`}
+              key={`${currentItem.itemId}-${currentIndex}-${mediaReloadNonce}`}
               src={resolvedUrls[currentItem.mediaId] || currentItem.downloadUrl}
               autoPlay
               muted
               playsInline
               onEnded={advanceSlide}
-              onError={advanceSlide}
+              onError={() => {
+                if (playlistItems.length > 1) {
+                  advanceSlide();
+                } else {
+                  window.setTimeout(() => setMediaReloadNonce((n) => n + 1), 4000);
+                }
+              }}
               className="h-full w-full object-cover"
             />
           ) : (
             <img
-              key={`${currentItem.itemId}-${currentIndex}`}
+              key={`${currentItem.itemId}-${currentIndex}-${mediaReloadNonce}`}
               src={resolvedUrls[currentItem.mediaId] || currentItem.downloadUrl}
-              alt={currentItem.title}
+              alt=""
               referrerPolicy="no-referrer"
-              onError={advanceSlide}
+              onError={() => {
+                if (playlistItems.length > 1) {
+                  advanceSlide();
+                } else {
+                  window.setTimeout(() => setMediaReloadNonce((n) => n + 1), 4000);
+                }
+              }}
               className="h-full w-full object-cover"
             />
           )}
         </div>
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center text-center text-slate-500 p-8">
-          <Tv className="h-12 w-12 text-slate-700" />
+          <Tv className="h-14 w-14 text-teal-600/60" />
           <p className="mt-4 text-sm font-medium text-slate-400">
             {credentials.deviceName} ({credentials.deviceCode})
           </p>
@@ -713,10 +836,10 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
       {pinPromptOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 cursor-default"
+          className="bs-fade fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm cursor-default"
         >
-          <Card className="w-full max-w-sm border-slate-800 bg-slate-900 p-6 text-slate-100">
-            <h2 className="text-base font-semibold text-white">Kiosk Administrator PIN</h2>
+          <Card className="bs-card-dark bs-rise w-full max-w-sm !border-white/10 p-6 text-slate-100">
+            <h2 className="font-display text-xl font-semibold text-white">Kiosk Administrator PIN</h2>
             <p className="mt-1 text-xs text-slate-400">
               Enter the kiosk PIN to inspect device status or exit playback.
             </p>
@@ -752,12 +875,12 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
       {adminMenuOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 cursor-default"
+          className="bs-fade fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm cursor-default"
         >
-          <Card className="w-full max-w-md border-slate-800 bg-slate-900 p-6 text-slate-100 space-y-5">
+          <Card className="bs-card-dark bs-rise w-full max-w-md !border-white/10 p-6 text-slate-100 space-y-5">
             <div className="flex items-start justify-between border-b border-slate-800 pb-3">
               <div>
-                <h2 className="text-base font-semibold text-white">{credentials.deviceName}</h2>
+                <h2 className="font-display text-xl font-semibold text-white">{credentials.deviceName}</h2>
                 <p className="font-mono text-xs text-slate-400">{credentials.deviceCode}</p>
               </div>
               <span className="inline-flex items-center gap-1.5 text-xs font-medium">
@@ -779,26 +902,38 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                <p className="text-slate-400">Current Playlist</p>
+                <p className="bs-eyebrow !text-[10px] text-slate-400">Current Playlist</p>
                 <p className="mt-1 font-medium text-white truncate">
                   {activePlaylist ? `${activePlaylist.name} (v${activePlaylist.version})` : 'None'}
                 </p>
               </div>
               <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                <p className="text-slate-400">Last Sync</p>
+                <p className="bs-eyebrow !text-[10px] text-slate-400">Last Sync</p>
                 <p className="mt-1 font-mono text-white">{lastSyncText}</p>
               </div>
               <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                <p className="text-slate-400">Cache Used</p>
+                <p className="bs-eyebrow !text-[10px] text-slate-400">Cache Used</p>
                 <p className="mt-1 font-mono text-white">
                   {storageStats ? `${storageStats.usedMb} MB` : '—'}
                 </p>
               </div>
               <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                <p className="text-slate-400">Available Space</p>
+                <p className="bs-eyebrow !text-[10px] text-slate-400">Available Space</p>
                 <p className="mt-1 font-mono text-white">
                   {storageStats ? `${storageStats.availableMb} MB` : '—'}
                 </p>
+              </div>
+              <div className="col-span-2 rounded-lg border border-slate-800 bg-slate-950 p-3 flex items-center justify-between">
+                <span className="bs-eyebrow !text-[10px] text-slate-400">Screen Wake Lock</span>
+                <span className="font-mono text-white">
+                  {wakeLockStatus === 'wake-lock'
+                    ? 'Active (Native Wake Lock)'
+                    : wakeLockStatus === 'video-fallback'
+                      ? 'Active (Playback Keep-Awake)'
+                      : wakeLockStatus === 'pending-gesture'
+                        ? 'Tap screen once to activate'
+                        : 'Inactive'}
+                </span>
               </div>
             </div>
 

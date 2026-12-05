@@ -57,13 +57,34 @@ function AppShell() {
     setRouteMode(mode);
   };
 
-  // Real-time Socket.IO subscription for authenticated Admin CMS
+  // Real-time Socket.IO subscription (with clean HTTP polling fallback in serverless environments)
   useEffect(() => {
     if (routeMode !== 'admin' || !authUser) return;
     let active = true;
     let socket: ReturnType<typeof io> | null = null;
+    let pollTimer: number | null = null;
 
     (async () => {
+      let realtimeSupported = true;
+      try {
+        const healthRes = await fetch('/api/health', { cache: 'no-store' });
+        if (healthRes.ok) {
+          const health = (await healthRes.json()) as { realtime?: boolean };
+          realtimeSupported = health.realtime !== false;
+        }
+      } catch {
+        realtimeSupported = false;
+      }
+
+      if (!active) return;
+
+      if (!realtimeSupported) {
+        pollTimer = window.setInterval(() => {
+          setSocketTick((prev) => prev + 1);
+        }, 12000);
+        return;
+      }
+
       const token = await getIdToken();
       if (!active || !token) return;
       socket = io({
@@ -83,6 +104,7 @@ function AppShell() {
 
     return () => {
       active = false;
+      if (pollTimer !== null) window.clearInterval(pollTimer);
       socket?.disconnect();
     };
   }, [authUser, getIdToken, routeMode]);
@@ -93,7 +115,7 @@ function AppShell() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-300 text-sm">
+      <div className="bs-ink-login bs-eyebrow flex min-h-screen items-center justify-center text-zinc-300 !text-xs">
         Loading BistroScreen Signage CMS...
       </div>
     );

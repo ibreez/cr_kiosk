@@ -9,7 +9,7 @@ import {
   deviceSyncLogs,
   publishJobs,
 } from '../db/schema.ts';
-import { adminAuth, isAllowedAdmin } from '../lib/firebase-admin.ts';
+import { adminAuth } from '../lib/firebase-admin.ts';
 import { verifyDeviceBearerToken } from '../middleware/auth.ts';
 
 let ioInstance: SocketIOServer | null = null;
@@ -19,7 +19,7 @@ export function getIO(): SocketIOServer | null {
   return ioInstance;
 }
 
-export function initRealtimeServer(httpServer: HttpServer, { onNetlify = false } = {}): SocketIOServer {
+export function initRealtimeServer(httpServer: HttpServer): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
     path: '/socket.io',
     destroyUpgrade: false,
@@ -50,9 +50,6 @@ export function initRealtimeServer(httpServer: HttpServer, { onNetlify = false }
 
       if (auth?.token) {
         const decoded = await adminAuth.verifyIdToken(auth.token);
-        if (onNetlify && !isAllowedAdmin(decoded)) {
-          return next(new Error('Unauthorized admin socket token'));
-        }
         socket.data.clientType = 'admin';
         socket.data.uid = decoded.uid;
         socket.data.email = decoded.email;
@@ -229,46 +226,60 @@ export function initRealtimeServer(httpServer: HttpServer, { onNetlify = false }
     }
   });
 
-  // Periodic stale heartbeat sweeper
-  if (!onNetlify && !sweeperInterval) {
-    sweeperInterval = setInterval(async () => {
-      try {
-        const settingRow = await db
-          .select()
-          .from(applicationSettings)
-          .where(eq(applicationSettings.key, 'kiosk_security'))
-          .limit(1);
-        const val = (settingRow[0]?.value as Record<string, unknown>) || {};
-        const timeoutSec = Number(val.heartbeatTimeoutSec || process.env.HEARTBEAT_TIMEOUT_SEC || 90);
-        const cutoff = new Date(Date.now() - timeoutSec * 1000);
-
-        const staleDevices = await db
-          .update(devices)
-          .set({ isOnline: false, updatedAt: new Date() })
-          .where(
-            and(
-              eq(devices.isOnline, true),
-              lt(devices.lastHeartbeatAt, cutoff),
-              isNull(devices.deletedAt)
-            )
-          )
-          .returning({ id: devices.id });
-
-        for (const d of staleDevices) {
-          io.to('admins').emit('device:updated', {
-            deviceId: d.id,
-            isOnline: false,
-          });
-        }
-      } catch {
-        // Ignore transient sweeper errors when DB is cold/idle
-      }
+  // Periodic stale heartbeat sweeper (active in long-lived Node runtime)
+  if (!sweeperInterval) {
+    sweeperInterval = setInterval(() => {
+      void sweepStaleDevices(true);
     }, 30000);
     sweeperInterval.unref();
   }
 
   ioInstance = io;
   return io;
+}
+
+let lastSweepAt = 0;
+
+export async function sweepStaleDevices(force = false): Promise<string[]> {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastSweepAt < 15000) {
+    return [];
+  }
+  lastSweepAt = nowMs;
+
+  try {
+    const settingRow = await db
+      .select()
+      .from(applicationSettings)
+      .where(eq(applicationSettings.key, 'kiosk_security'))
+      .limit(1);
+    const val = (settingRow[0]?.value as Record<string, unknown>) || {};
+    const timeoutSec = Number(val.heartbeatTimeoutSec || process.env.HEARTBEAT_TIMEOUT_SEC || 90);
+    const cutoff = new Date(nowMs - timeoutSec * 1000);
+
+    const staleDevices = await db
+      .update(devices)
+      .set({ isOnline: false, updatedAt: new Date() })
+      .where(
+        and(
+          eq(devices.isOnline, true),
+          lt(devices.lastHeartbeatAt, cutoff),
+          isNull(devices.deletedAt)
+        )
+      )
+      .returning({ id: devices.id });
+
+    for (const d of staleDevices) {
+      ioInstance?.to('admins').emit('device:updated', {
+        deviceId: d.id,
+        isOnline: false,
+      });
+    }
+
+    return staleDevices.map((d) => d.id);
+  } catch {
+    return [];
+  }
 }
 
 export async function recordDeviceSyncUpdate(

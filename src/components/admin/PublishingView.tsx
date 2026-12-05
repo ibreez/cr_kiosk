@@ -102,8 +102,10 @@ export const PublishingView: React.FC<{
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-semibold text-slate-900">Remote Publishing & Rollout</h2>
-        <p className="mt-0.5 text-xs text-slate-500">
+        <h2 className="font-display text-2xl font-bold tracking-tight text-zinc-900">
+          Remote Publishing & Rollout
+        </h2>
+        <p className="mt-0.5 text-xs text-zinc-500">
           Push new playlist versions over Socket.IO. Kiosks download only changed files, verify
           SHA-256 checksums, and switch atomically without black gaps.
         </p>
@@ -112,12 +114,12 @@ export const PublishingView: React.FC<{
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Publish Form */}
         <Card className="lg:col-span-5 p-5 self-start">
-          <h3 className="text-sm font-semibold text-slate-900 border-b border-slate-200 pb-3">
+          <h3 className="text-sm font-semibold text-zinc-900 border-b border-zinc-100 pb-3">
             Deploy Playlist to Displays
           </h3>
           <form onSubmit={handlePublish} className="mt-4 space-y-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
                 Select Playlist
               </label>
               <Select
@@ -136,14 +138,14 @@ export const PublishingView: React.FC<{
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-medium text-slate-700">
+                <label className="text-xs font-medium text-zinc-700">
                   Target Approved Devices ({selectedDeviceIds.size}/{devices.length})
                 </label>
                 {devices.length > 0 && (
                   <button
                     type="button"
                     onClick={selectAllDevices}
-                    className="text-xs font-medium text-teal-700 hover:text-teal-800 cursor-pointer"
+                    className="text-xs font-semibold text-blue-700 underline decoration-blue-600/30 underline-offset-4 hover:decoration-blue-600 cursor-pointer"
                   >
                     {selectedDeviceIds.size === devices.length ? 'Clear all' : 'Select all'}
                   </button>
@@ -151,11 +153,11 @@ export const PublishingView: React.FC<{
               </div>
 
               {devices.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-500">
+                <div className="rounded-xl border border-dashed border-zinc-300 bg-zinc-50/70 p-4 text-xs text-zinc-500">
                   No approved kiosk devices available. Pair and approve a display in Devices first.
                 </div>
               ) : (
-                <ul className="max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                <ul className="max-h-56 divide-y divide-zinc-100 overflow-y-auto rounded-xl border border-zinc-200/90">
                   {devices.map((d) => {
                     const checked = selectedDeviceIds.has(d.id);
                     return (
@@ -163,19 +165,19 @@ export const PublishingView: React.FC<{
                         key={d.id}
                         onClick={() => toggleDevice(d.id)}
                         className={cn(
-                          'flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs cursor-pointer',
-                          checked ? 'bg-teal-50/70' : 'hover:bg-slate-50'
+                          'flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition-colors cursor-pointer',
+                          checked ? 'bg-blue-50/80' : 'hover:bg-zinc-50'
                         )}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           {checked ? (
-                            <CheckSquare className="h-4 w-4 shrink-0 text-teal-700" />
+                            <CheckSquare className="h-4 w-4 shrink-0 text-blue-600" />
                           ) : (
-                            <Square className="h-4 w-4 shrink-0 text-slate-400" />
+                            <Square className="h-4 w-4 shrink-0 text-zinc-400" />
                           )}
                           <div className="min-w-0">
-                            <p className="truncate font-medium text-slate-900">{d.name}</p>
-                            <p className="font-mono text-[11px] text-slate-500">
+                            <p className="truncate font-medium text-zinc-900">{d.name}</p>
+                            <p className="font-mono text-[11px] text-zinc-500">
                               {d.deviceCode}
                               {d.outletName ? ` · ${d.outletName}` : ''}
                             </p>
@@ -190,7 +192,7 @@ export const PublishingView: React.FC<{
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
                 Campaign Notes (Optional)
               </label>
               <Input
@@ -215,11 +217,11 @@ export const PublishingView: React.FC<{
 
         {/* Publish Job History */}
         <Card className="lg:col-span-7 overflow-hidden">
-          <div className="border-b border-slate-200 px-5 py-4 text-sm font-semibold text-slate-900">
+          <div className="border-b border-zinc-100 bg-zinc-50/70 px-5 py-4 text-sm font-semibold text-zinc-900">
             Live Synchronization & Campaign History
           </div>
           {loading && jobs.length === 0 ? (
-            <div className="p-6 text-xs text-slate-500">Loading publish jobs...</div>
+            <div className="p-6 text-xs text-zinc-500">Loading publish jobs...</div>
           ) : jobs.length === 0 ? (
             <div className="p-6">
               <EmptyState
@@ -229,18 +231,18 @@ export const PublishingView: React.FC<{
               />
             </div>
           ) : (
-            <ul className="divide-y divide-slate-200">
+            <ul className="divide-y divide-zinc-100">
               {jobs.map((job) => (
                 <li key={job.id} className="p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <p className="text-sm font-semibold text-slate-900">
+                      <p className="text-sm font-semibold text-zinc-900">
                         {job.playlistName}{' '}
-                        <span className="font-mono text-xs text-slate-500">
+                        <span className="font-mono text-xs text-zinc-500 tabular-nums">
                           v{job.playlistVersion}
                         </span>
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-zinc-500">
                         {formatRelativeTime(job.createdAt)}
                         {job.notes ? ` · ${job.notes}` : ''}
                       </p>
@@ -258,21 +260,21 @@ export const PublishingView: React.FC<{
                   </div>
 
                   {job.deviceLogs.length > 0 && (
-                    <div className="rounded-lg border border-slate-200 bg-slate-50 divide-y divide-slate-200/70">
+                    <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 divide-y divide-zinc-200/60">
                       {job.deviceLogs.map((dl) => (
                         <div
                           key={dl.id}
-                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs"
                         >
                           <div>
-                            <span className="font-medium text-slate-800">{dl.deviceName}</span>{' '}
-                            <span className="font-mono text-[11px] text-slate-500">
+                            <span className="font-medium text-zinc-800">{dl.deviceName}</span>{' '}
+                            <span className="font-mono text-[11px] text-zinc-500">
                               {dl.deviceCode}
                             </span>
                           </div>
                           <div className="flex items-center gap-3">
                             {dl.filesTotal > 0 && (
-                              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                              <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
                                 {dl.filesDownloaded}/{dl.filesTotal} files
                               </span>
                             )}

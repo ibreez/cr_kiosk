@@ -4,7 +4,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { devices, deviceTokens, roles, users } from '../db/schema.ts';
 import { getOrCreateUser } from '../db/seed.ts';
-import { adminAuth, isAllowedAdmin } from '../lib/firebase-admin.ts';
+import { adminAuth } from '../lib/firebase-admin.ts';
 
 export interface AuthenticatedUser {
   id: string;
@@ -43,6 +43,54 @@ export function hashToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
+function extractErrorChainText(err: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = err;
+  for (let i = 0; i < 4 && cur; i++) {
+    if (cur instanceof Error) {
+      parts.push(cur.message);
+      const code = (cur as Error & { code?: unknown }).code;
+      if (typeof code === 'string') parts.push(code);
+      cur = (cur as Error & { cause?: unknown }).cause;
+    } else {
+      parts.push(String(cur));
+      break;
+    }
+  }
+  return parts.join(' | ');
+}
+
+function sanitizeDbDetail(text: string): string {
+  return text.replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted-url]').slice(0, 220);
+}
+
+function classifyDatabaseSyncError(err: unknown): string {
+  const text = extractErrorChainText(err);
+  const detail = sanitizeDbDetail(text);
+
+  if (/No PostgreSQL connection configured|masked or placeholder password|not a valid PostgreSQL/i.test(text)) {
+    return 'Database connection is not configured cleanly: set an unmasked DATABASE_URL in deployment environment variables.';
+  }
+  if (/password authentication failed|28P01|28000/i.test(text)) {
+    return 'Database password authentication failed: verify the credentials in DATABASE_URL.';
+  }
+  if (/42501|permission denied for schema|permission denied for database|read-only transaction/i.test(text)) {
+    return `Database permission error (42501): ${detail}`;
+  }
+  if (/SSL|TLS|pg_hba\.conf|certificate/i.test(text)) {
+    return `Database SSL connection failed: include ?sslmode=require in DATABASE_URL or set SQL_SSL=true. (${detail})`;
+  }
+  if (/ENOTFOUND|EAI_AGAIN/i.test(text)) {
+    return 'Database host could not be resolved: verify the hostname in DATABASE_URL.';
+  }
+  if (/42P01|42703|does not exist/i.test(text)) {
+    return `Database schema error: ${detail}`;
+  }
+  return detail
+    ? `Database synchronization failed: ${detail}`
+    : 'Database is waking up or temporarily unavailable. Please retry in a moment.';
+}
+
 export const requireAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -54,17 +102,22 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
     return res.status(401).json({ error: 'Unauthorized: Empty bearer token' });
   }
 
-  const decoded = await adminAuth.verifyIdToken(token).catch(() => null);
-  if (!decoded) {
+  let decoded;
+  try {
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch (error) {
+    console.error('Firebase token verification error:', error);
     return res.status(401).json({ error: 'Unauthorized: Invalid or expired session token' });
-  }
-  if (req.app.locals.requireAdminAllowlist && !isAllowedAdmin(decoded)) {
-    return res.status(403).json({ error: 'This Google account is not authorized to access the admin dashboard.' });
   }
 
   try {
     const email = decoded.email || `${decoded.uid}@unknown.local`;
-    const dbUser = await getOrCreateUser(decoded.uid, email, decoded.name);
+    const dbUser = await getOrCreateUser(
+      decoded.uid,
+      email,
+      decoded.name,
+      Boolean(decoded.email_verified)
+    );
     if (!dbUser.isActive) {
       return res.status(403).json({ error: 'Account is deactivated. Contact an administrator.' });
     }
@@ -85,8 +138,10 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
 
     next();
   } catch (error) {
-    console.error('Administrator profile lookup failed:', error);
-    return res.status(500).json({ error: 'Unable to load administrator account' });
+    console.error('Database user profile synchronization error:', error);
+    return res.status(503).json({
+      error: classifyDatabaseSyncError(error),
+    });
   }
 };
 

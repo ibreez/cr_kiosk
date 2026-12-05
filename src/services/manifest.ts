@@ -30,6 +30,7 @@ export interface ManifestMediaItem {
   width: number | null;
   height: number | null;
   downloadUrl: string;
+  proxyUrl: string;
 }
 
 export interface ManifestPlaylist {
@@ -202,6 +203,7 @@ export async function buildDeviceManifest(deviceId: string): Promise<DeviceManif
             width: m.width,
             height: m.height,
             downloadUrl,
+            proxyUrl: `/api/player/media/${m.id}`,
           };
         })
       );

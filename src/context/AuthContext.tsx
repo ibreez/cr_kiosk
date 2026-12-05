@@ -69,11 +69,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loadProfile = useCallback(async (user: FirebaseUser) => {
     try {
       const token = await user.getIdToken();
-      const res = await fetch('/api/admin/me', {
+      let res = await fetch('/api/admin/me', {
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (res.status === 503) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        res = await fetch('/api/admin/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      }
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        console.warn('/api/admin/me failed:', res.status, err?.error || res.statusText);
         throw new Error(err.error || 'Unable to verify administrator account');
       }
       const data = await res.json();
@@ -105,8 +112,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleAuthProvider);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked');
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Domain "${window.location.hostname}" is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'Google sign-in is disabled for this Firebase project. Enable the Google provider in Firebase Console → Authentication → Sign-in method.'
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Sign-in popup was blocked by your browser. Allow popups for this site and try again.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Google sign-in popup was closed before completing login.');
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked');
+      }
     }
   }, []);
 

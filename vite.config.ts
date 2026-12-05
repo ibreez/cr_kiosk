@@ -18,8 +18,8 @@ export default defineConfig(() => {
           name: 'BistroScreen Signage & Kiosk',
           short_name: 'BistroScreen',
           description: 'Restaurant Digital Signage CMS & Offline-Capable Android Kiosk Player.',
-          theme_color: '#0F172A',
-          background_color: '#0F172A',
+          theme_color: '#12110E',
+          background_color: '#12110E',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -46,7 +46,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//, /^\/\.netlify\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

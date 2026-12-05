@@ -41,12 +41,16 @@ import {
   dispatchDeviceCommand,
   notifyDevicePublish,
   notifyDeviceTokenRevoked,
+  sweepStaleDevices,
 } from '../services/realtime.ts';
 import { getLocalTimeParts } from '../services/scheduler.ts';
 import {
+  createPresignedUploadUrl,
   deleteMediaObject,
   getSignedDownloadUrl,
   getStorageStatusSummary,
+  readS3ObjectHeader,
+  StorageConfigError,
   storeMediaObject,
 } from '../services/storage.ts';
 
@@ -96,6 +100,7 @@ router.get('/me', async (req: AuthRequest, res) => {
 router.get('/overview', async (_req: AuthRequest, res) => {
   try {
     await ensureSeeded();
+    await sweepStaleDevices();
     const [
       deviceRows,
       mediaCountRows,
@@ -224,7 +229,10 @@ router.get('/media', async (req: AuthRequest, res) => {
       }))
     );
 
-    res.json({ items: enriched });
+    res.json({
+      items: enriched,
+      storageWarning: getStorageStatusSummary().credentialWarning,
+    });
   } catch (error) {
     console.error('GET /api/admin/media failed:', error);
     res.status(500).json({ error: 'Failed to fetch media library' });
@@ -359,11 +367,164 @@ router.post(
       broadcastAdminEvent('media:updated', { count: createdItems.length });
       res.status(201).json({ items: createdItems });
     } catch (error) {
+      if (error instanceof StorageConfigError) {
+        console.warn('POST /api/admin/media rejected:', error.message);
+        return res.status(400).json({ error: error.message });
+      }
       console.error('POST /api/admin/media failed:', error);
-      res.status(500).json({ error: 'Media upload failed' });
+      const message = error instanceof Error ? error.message : 'Media upload failed';
+      res.status(500).json({ error: message });
     }
   }
 );
+
+const presignUploadSchema = z.object({
+  filename: z.string().min(1).max(240),
+  mimeType: z.string().min(1).max(120),
+  fileSizeBytes: z.number().int().min(1).max(maxUploadMb * 1024 * 1024),
+  hasThumbnail: z.boolean().optional(),
+});
+
+router.post('/media/presign', requirePermission('media:write'), async (req: AuthRequest, res) => {
+  try {
+    const parsed = presignUploadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid presign request' });
+    }
+
+    const ext = path.extname(parsed.data.filename).toLowerCase();
+    const allowedExt = new Set(['.mp4', '.webm', '.jpg', '.jpeg', '.png', '.webp']);
+    if (!allowedExt.has(ext)) {
+      return res.status(400).json({ error: 'Unsupported media file extension.' });
+    }
+
+    const assetId = crypto.randomUUID();
+    const storageKey = `media/${assetId}${ext}`;
+    const mediaPresign = await createPresignedUploadUrl(storageKey, parsed.data.mimeType, 900);
+    if (!mediaPresign) {
+      return res.json({ mode: 'multipart' });
+    }
+
+    let thumbnailKey: string | null = null;
+    let thumbnailUploadUrl: string | null = null;
+    if (parsed.data.hasThumbnail) {
+      thumbnailKey = `thumbnails/${assetId}.jpg`;
+      const thumbPresign = await createPresignedUploadUrl(thumbnailKey, 'image/jpeg', 900);
+      thumbnailUploadUrl = thumbPresign?.uploadUrl || null;
+    }
+
+    res.json({
+      mode: 'presigned',
+      assetId,
+      provider: mediaPresign.provider,
+      storageKey,
+      uploadUrl: mediaPresign.uploadUrl,
+      thumbnailKey,
+      thumbnailUploadUrl,
+    });
+  } catch (error) {
+    if (error instanceof StorageConfigError) {
+      console.warn('POST /api/admin/media/presign rejected:', error.message);
+      return res.status(400).json({ error: error.message });
+    }
+    console.error('POST /api/admin/media/presign failed:', error);
+    res.status(500).json({ error: 'Failed to prepare direct storage upload' });
+  }
+});
+
+const completeUploadSchema = z.object({
+  assetId: z.string().uuid(),
+  storageKey: z.string().min(6).max(200),
+  thumbnailKey: z.string().min(6).max(200).nullable().optional(),
+  originalFilename: z.string().min(1).max(240),
+  mimeType: z.string().min(1).max(120),
+  title: z.string().min(1).max(160),
+  category: z.string().min(1).max(80).default('Promotions'),
+  width: z.number().int().positive().nullable().optional(),
+  height: z.number().int().positive().nullable().optional(),
+  durationSec: z.number().int().positive().nullable().optional(),
+  checksumSha256: z.string().regex(/^[a-f0-9]{64}$/i),
+});
+
+router.post('/media/complete', requirePermission('media:write'), async (req: AuthRequest, res) => {
+  try {
+    const parsed = completeUploadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid upload completion payload' });
+    }
+
+    const expectedPrefix = `media/${parsed.data.assetId}`;
+    if (!parsed.data.storageKey.startsWith(expectedPrefix)) {
+      return res.status(400).json({ error: 'Invalid storageKey for assetId' });
+    }
+
+    const inspected = await readS3ObjectHeader(parsed.data.storageKey);
+    if (!inspected || inspected.contentLength <= 0) {
+      return res.status(400).json({ error: 'Uploaded media object not found in bucket' });
+    }
+
+    const check = validateMediaFileHeader(
+      inspected.headerBytes,
+      parsed.data.mimeType,
+      parsed.data.originalFilename
+    );
+    if (!check.valid) {
+      await deleteMediaObject(getStorageStatusSummary().provider, parsed.data.storageKey);
+      return res.status(400).json({ error: check.reason || 'Invalid media file header' });
+    }
+
+    const provider = getStorageStatusSummary().provider;
+    const inserted = await db
+      .insert(media)
+      .values({
+        id: parsed.data.assetId,
+        title: parsed.data.title.trim(),
+        originalFilename: parsed.data.originalFilename,
+        mimeType: check.normalizedMime,
+        mediaType: check.mediaType,
+        category: parsed.data.category.trim(),
+        storageProvider: provider,
+        storageKey: parsed.data.storageKey,
+        thumbnailKey: parsed.data.thumbnailKey || null,
+        fileSizeBytes: inspected.contentLength,
+        width: parsed.data.width ?? null,
+        height: parsed.data.height ?? null,
+        durationSec: check.mediaType === 'video' ? (parsed.data.durationSec ?? null) : null,
+        checksumSha256: parsed.data.checksumSha256.toLowerCase(),
+        uploadedBy: req.authUser!.id,
+      })
+      .returning();
+
+    const record = inserted[0];
+    const enriched = {
+      ...record,
+      previewUrl: await getSignedDownloadUrl(record.storageProvider, record.storageKey, record.mimeType, 900),
+      thumbnailUrl: record.thumbnailKey
+        ? await getSignedDownloadUrl(record.storageProvider, record.thumbnailKey, 'image/jpeg', 900)
+        : null,
+    };
+
+    await recordActivity({
+      actorUserId: req.authUser!.id,
+      actorEmail: req.authUser!.email,
+      action: 'media.uploaded',
+      entityType: 'media',
+      entityId: record.id,
+      details: { count: 1, titles: [record.title], directUpload: true },
+      ipAddress: getClientIp(req),
+    });
+
+    broadcastAdminEvent('media:updated', { count: 1 });
+    res.status(201).json({ item: enriched });
+  } catch (error) {
+    if (error instanceof StorageConfigError) {
+      console.warn('POST /api/admin/media/complete rejected:', error.message);
+      return res.status(400).json({ error: error.message });
+    }
+    console.error('POST /api/admin/media/complete failed:', error);
+    res.status(500).json({ error: 'Failed to finalize direct media upload' });
+  }
+});
 
 const updateMediaSchema = z.object({
   title: z.string().min(1).max(160).optional(),
@@ -532,8 +693,13 @@ router.post(
         },
       });
     } catch (error) {
+      if (error instanceof StorageConfigError) {
+        console.warn('POST /api/admin/media/:id/replace rejected:', error.message);
+        return res.status(400).json({ error: error.message });
+      }
       console.error('POST /api/admin/media/:id/replace failed:', error);
-      res.status(500).json({ error: 'Failed to replace media file' });
+      const message = error instanceof Error ? error.message : 'Failed to replace media file';
+      res.status(500).json({ error: message });
     }
   }
 );
@@ -1179,6 +1345,7 @@ router.delete('/schedules/:id', requirePermission('schedules:write'), async (req
 
 router.get('/devices', async (_req: AuthRequest, res) => {
   try {
+    await sweepStaleDevices();
     const [deviceRows, outletRows, playlistRows, tokenRows] = await Promise.all([
       db.select().from(devices).where(isNull(devices.deletedAt)).orderBy(desc(devices.createdAt)),
       db.select().from(outlets).where(isNull(outlets.deletedAt)),
@@ -1335,8 +1502,8 @@ router.post('/devices/:id/approve', requirePermission('devices:write'), async (r
       isRevoked: false,
     });
 
-    // Place raw token in ephemeral one-time handoff for the kiosk to claim
-    storeTokenHandoff(dev.deviceCode, pairingCode, rawToken);
+    // Place raw token in encrypted one-time handoff for the kiosk to claim
+    await storeTokenHandoff(dev.deviceCode, pairingCode, rawToken);
 
     const updated = await db
       .update(devices)
@@ -1396,7 +1563,7 @@ router.post('/devices/:id/rotate-token', requirePermission('devices:write'), asy
       .set({ isRevoked: true, revokedAt: new Date() })
       .where(and(eq(deviceTokens.deviceId, dev.id), eq(deviceTokens.isRevoked, false)));
 
-    clearTokenHandoff(dev.deviceCode);
+    await clearTokenHandoff(dev.deviceCode);
     notifyDeviceTokenRevoked(dev.id, 'Token rotated by administrator; re-pair device with new code.');
 
     const newPairingCode = generatePairingCode();
@@ -1448,7 +1615,7 @@ router.post('/devices/:id/revoke', requirePermission('devices:write'), async (re
       .set({ isRevoked: true, revokedAt: new Date() })
       .where(and(eq(deviceTokens.deviceId, dev.id), eq(deviceTokens.isRevoked, false)));
 
-    clearTokenHandoff(dev.deviceCode);
+    await clearTokenHandoff(dev.deviceCode);
 
     const updated = await db
       .update(devices)

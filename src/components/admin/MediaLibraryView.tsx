@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckSquare,
   Edit3,
   Film,
@@ -52,6 +53,7 @@ export const MediaLibraryView: React.FC<{
   const [deleteTarget, setDeleteTarget] = useState<MediaAsset | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
@@ -65,8 +67,11 @@ export const MediaLibraryView: React.FC<{
       if (filterType !== 'all') params.set('mediaType', filterType);
       if (filterCategory !== 'all') params.set('category', filterCategory);
 
-      const res = await apiFetch<{ items: MediaAsset[] }>(`/api/admin/media?${params.toString()}`);
+      const res = await apiFetch<{ items: MediaAsset[]; storageWarning?: string | null }>(
+        `/api/admin/media?${params.toString()}`
+      );
       setItems(res.items);
+      setStorageWarning(res.storageWarning || null);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to load media library', 'error');
     } finally {
@@ -81,6 +86,11 @@ export const MediaLibraryView: React.FC<{
   const handleUploadFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     if (files.length === 0) return;
+
+    if (storageWarning) {
+      onToast(storageWarning, 'error');
+      return;
+    }
 
     const allowedExt = /\.(mp4|webm|jpe?g|png|webp)$/i;
     for (const f of files) {
@@ -97,52 +107,150 @@ export const MediaLibraryView: React.FC<{
       const token = await getIdToken();
       if (!token) throw new Error('Authentication required');
 
-      const formData = new FormData();
-      formData.append('category', uploadCategory);
-      const metadataArray = [];
-
-      for (const file of files) {
-        const extracted = await extractMediaFileMetadata(file);
-        formData.append('files', file);
-        if (extracted.thumbnailBlob) {
-          formData.append('thumbnails', extracted.thumbnailBlob, `${file.name}.jpg`);
+      const directFiles: File[] = [];
+      const multipartFiles: File[] = [];
+      for (const f of files) {
+        if (f.size > 4 * 1024 * 1024) {
+          directFiles.push(f);
+        } else {
+          multipartFiles.push(f);
         }
-        metadataArray.push({
-          title: file.name.replace(/\.[^.]+$/, ''),
-          category: uploadCategory,
-          width: extracted.width,
-          height: extracted.height,
-          durationSec: extracted.durationSec,
-          hasThumbnail: Boolean(extracted.thumbnailBlob),
+      }
+
+      // Upload >4MB files directly via presigned R2/S3 URLs when configured (bypasses serverless 6MB limit)
+      for (const file of directFiles) {
+        const extracted = await extractMediaFileMetadata(file);
+        const presign = await apiFetch<{
+          mode: 'presigned' | 'multipart';
+          assetId?: string;
+          storageKey?: string;
+          uploadUrl?: string;
+          thumbnailKey?: string | null;
+          thumbnailUploadUrl?: string | null;
+        }>('/api/admin/media/presign', {
+          method: 'POST',
+          body: JSON.stringify({
+            filename: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            fileSizeBytes: file.size,
+            hasThumbnail: Boolean(extracted.thumbnailBlob),
+          }),
+        });
+
+        if (presign.mode !== 'presigned' || !presign.uploadUrl || !presign.assetId || !presign.storageKey) {
+          // Fall back to multipart if R2/S3 isn't configured (works on Node server, warns if Netlify rejects >6MB)
+          multipartFiles.push(file);
+          continue;
+        }
+
+        const buf = await file.arrayBuffer();
+        const digest = await crypto.subtle.digest('SHA-256', buf);
+        const checksumSha256 = Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+
+        await new Promise<void>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('PUT', presign.uploadUrl!);
+          xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+          xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable) {
+              setUploadProgress(Math.max(10, Math.round((evt.loaded / evt.total) * 90)));
+            }
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) resolve();
+            else reject(new Error(`Direct storage upload failed (${xhr.status})`));
+          };
+          xhr.onerror = () =>
+            reject(
+              new Error(
+                'Direct storage upload was blocked. Ensure PUT CORS is enabled on your R2/S3 bucket for this domain.'
+              )
+            );
+          xhr.send(file);
+        });
+
+        if (extracted.thumbnailBlob && presign.thumbnailUploadUrl) {
+          await fetch(presign.thumbnailUploadUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'image/jpeg' },
+            body: extracted.thumbnailBlob,
+          });
+        }
+
+        await apiFetch('/api/admin/media/complete', {
+          method: 'POST',
+          body: JSON.stringify({
+            assetId: presign.assetId,
+            storageKey: presign.storageKey,
+            thumbnailKey: presign.thumbnailKey || null,
+            originalFilename: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            title: file.name.replace(/\.[^.]+$/, ''),
+            category: uploadCategory,
+            width: extracted.width,
+            height: extracted.height,
+            durationSec: extracted.durationSec,
+            checksumSha256,
+          }),
         });
       }
 
-      formData.append('metadata', JSON.stringify(metadataArray));
+      if (multipartFiles.length > 0) {
+        const formData = new FormData();
+        formData.append('category', uploadCategory);
+        const metadataArray = [];
 
-      await new Promise<void>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/admin/media');
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-        xhr.upload.onprogress = (evt) => {
-          if (evt.lengthComputable) {
-            setUploadProgress(Math.max(10, Math.round((evt.loaded / evt.total) * 100)));
+        for (const file of multipartFiles) {
+          const extracted = await extractMediaFileMetadata(file);
+          formData.append('files', file);
+          if (extracted.thumbnailBlob) {
+            formData.append('thumbnails', extracted.thumbnailBlob, `${file.name}.jpg`);
           }
-        };
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve();
-          } else {
-            try {
-              const err = JSON.parse(xhr.responseText);
-              reject(new Error(err.error || `Upload failed (${xhr.status})`));
-            } catch {
-              reject(new Error(`Upload failed (${xhr.status})`));
+          metadataArray.push({
+            title: file.name.replace(/\.[^.]+$/, ''),
+            category: uploadCategory,
+            width: extracted.width,
+            height: extracted.height,
+            durationSec: extracted.durationSec,
+            hasThumbnail: Boolean(extracted.thumbnailBlob),
+          });
+        }
+
+        formData.append('metadata', JSON.stringify(metadataArray));
+
+        await new Promise<void>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/api/admin/media');
+          xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+          xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable) {
+              setUploadProgress(Math.max(10, Math.round((evt.loaded / evt.total) * 100)));
             }
-          }
-        };
-        xhr.onerror = () => reject(new Error('Network error while uploading media'));
-        xhr.send(formData);
-      });
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              resolve();
+            } else if (xhr.status === 413) {
+              reject(
+                new Error(
+                  'Upload exceeds the serverless 6 MB limit. Configure Cloudflare R2 or S3 storage for large videos.'
+                )
+              );
+            } else {
+              try {
+                const err = JSON.parse(xhr.responseText);
+                reject(new Error(err.error || `Upload failed (${xhr.status})`));
+              } catch {
+                reject(new Error(`Upload failed (${xhr.status})`));
+              }
+            }
+          };
+          xhr.onerror = () => reject(new Error('Network error while uploading media'));
+          xhr.send(formData);
+        });
+      }
 
       onToast(`Uploaded ${files.length} media file(s).`, 'success');
       await loadMedia();
@@ -279,8 +387,8 @@ export const MediaLibraryView: React.FC<{
       {/* Drag & Drop Upload Zone */}
       <Card
         className={cn(
-          'p-6 transition-colors',
-          dragActive ? 'border-teal-600 bg-teal-50/40' : 'border-slate-200 bg-white'
+          'p-5 transition-colors',
+          dragActive ? 'border-blue-600 bg-blue-50/40' : 'border-zinc-200/90 bg-white'
         )}
       >
         <div
@@ -296,17 +404,17 @@ export const MediaLibraryView: React.FC<{
               handleUploadFiles(e.dataTransfer.files);
             }
           }}
-          className="flex flex-col items-center justify-between gap-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-6 sm:flex-row"
+          className="flex flex-col items-center justify-between gap-4 rounded-xl border border-dashed border-zinc-300/90 bg-zinc-50/70 p-6 sm:flex-row"
         >
           <div className="flex items-center gap-4">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
               <UploadCloud className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">
+              <h2 className="text-sm font-semibold text-zinc-900">
                 Upload Restaurant Photos & Promotional Videos
               </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
+              <p className="mt-0.5 text-xs text-zinc-500">
                 Drag and drop multiple MP4, WebM, JPG, JPEG, PNG, or WebP files here. Thumbnails and
                 video duration are extracted automatically.
               </p>
@@ -347,15 +455,25 @@ export const MediaLibraryView: React.FC<{
           </div>
         </div>
 
+        {storageWarning && (
+          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-semibold">Cloud Storage Configuration Required</p>
+              <p className="mt-0.5 text-amber-800">{storageWarning}</p>
+            </div>
+          </div>
+        )}
+
         {uploading && (
           <div className="mt-4">
-            <div className="flex items-center justify-between text-xs text-slate-600 mb-1.5">
+            <div className="flex items-center justify-between text-xs text-zinc-600 mb-1.5">
               <span>Uploading and indexing media assets...</span>
               <span className="font-mono tabular-nums">{uploadProgress}%</span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-200">
               <div
-                className="h-full bg-teal-700 transition-all duration-150"
+                className="h-full bg-blue-600 transition-all duration-150"
                 style={{ width: `${uploadProgress}%` }}
               />
             </div>
@@ -367,25 +485,25 @@ export const MediaLibraryView: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
           <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
             <Input
               placeholder="Search title, filename, category..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
+              className="pl-9.5"
             />
           </div>
-          <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1">
+          <div className="flex items-center gap-1 rounded-xl border border-zinc-200/80 bg-zinc-100/80 p-1">
             {(['all', 'image', 'video'] as const).map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setFilterType(t)}
                 className={cn(
-                  'rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                  'rounded-lg px-3 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                   filterType === t
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-zinc-900 shadow-2xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 )}
               >
                 {t === 'all' ? 'All Media' : t === 'image' ? 'Images' : 'Videos'}
@@ -411,7 +529,7 @@ export const MediaLibraryView: React.FC<{
           {items.length > 0 && (
             <Button type="button" variant="outline" size="sm" onClick={toggleSelectAll}>
               {selectedIds.size === items.length ? (
-                <CheckSquare className="h-3.5 w-3.5 text-teal-700" />
+                <CheckSquare className="h-3.5 w-3.5 text-blue-600" />
               ) : (
                 <Square className="h-3.5 w-3.5" />
               )}
@@ -468,7 +586,7 @@ export const MediaLibraryView: React.FC<{
       {loading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 8 }).map((_, idx) => (
-            <div key={idx} className="h-60 animate-pulse rounded-xl border border-slate-200 bg-white" />
+            <div key={idx} className="h-60 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
           ))}
         </div>
       ) : items.length === 0 ? (
@@ -491,11 +609,13 @@ export const MediaLibraryView: React.FC<{
                 key={item.id}
                 className={cn(
                   'overflow-hidden flex flex-col transition-colors',
-                  selected ? 'border-teal-600 ring-2 ring-teal-600/20' : 'border-slate-200'
+                  selected
+                    ? 'border-blue-600 ring-2 ring-blue-600/20'
+                    : 'border-zinc-200/90 hover:border-zinc-300'
                 )}
               >
                 <div
-                  className="relative aspect-video bg-slate-900 cursor-pointer group overflow-hidden"
+                  className="relative aspect-video bg-zinc-950 cursor-pointer group overflow-hidden"
                   onClick={() => setPreviewItem(item)}
                 >
                   {item.thumbnailUrl || item.mediaType === 'image' ? (
@@ -503,18 +623,18 @@ export const MediaLibraryView: React.FC<{
                       src={item.thumbnailUrl || item.previewUrl}
                       alt={item.title}
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center text-slate-400">
+                    <div className="flex h-full w-full items-center justify-center text-zinc-500">
                       <Film className="h-8 w-8" />
                     </div>
                   )}
 
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 py-2 flex items-center justify-between text-[11px] font-mono text-white">
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 py-2 flex items-center justify-between text-[11px] font-mono text-white">
                     <span>{item.mediaType.toUpperCase()}</span>
                     {item.mediaType === 'video' && (
-                      <span>{formatDuration(item.durationSec)}</span>
+                      <span className="tabular-nums">{formatDuration(item.durationSec)}</span>
                     )}
                   </div>
 
@@ -525,10 +645,10 @@ export const MediaLibraryView: React.FC<{
                       toggleSelect(item.id);
                     }}
                     aria-label={`Select ${item.title}`}
-                    className="absolute left-2.5 top-2.5 rounded-md bg-slate-950/70 p-1.5 text-white hover:bg-slate-950 cursor-pointer"
+                    className="absolute left-2.5 top-2.5 rounded-lg bg-zinc-950/75 p-1.5 text-white hover:bg-zinc-950 transition-colors cursor-pointer"
                   >
                     {selected ? (
-                      <CheckSquare className="h-4 w-4 text-teal-400" />
+                      <CheckSquare className="h-4 w-4 text-blue-400" />
                     ) : (
                       <Square className="h-4 w-4" />
                     )}
@@ -538,18 +658,18 @@ export const MediaLibraryView: React.FC<{
                 <div className="flex flex-1 flex-col justify-between p-4">
                   <div>
                     <h3
-                      className="truncate text-sm font-semibold text-slate-900 cursor-pointer hover:text-teal-700"
+                      className="truncate text-sm font-semibold text-zinc-900 cursor-pointer hover:text-blue-600 transition-colors"
                       onClick={() => setPreviewItem(item)}
                     >
                       {item.title}
                     </h3>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-zinc-500 tabular-nums">
                       {item.category} · {formatBytes(item.fileSizeBytes)}
                       {item.width && item.height ? ` · ${item.width}×${item.height}` : ''}
                     </p>
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
+                  <div className="mt-3 flex items-center justify-between border-t border-zinc-100 pt-3">
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
@@ -558,7 +678,7 @@ export const MediaLibraryView: React.FC<{
                           setEditTitle(item.title);
                           setEditCategory(item.category);
                         }}
-                        className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                        className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
                         title="Rename or recategorize"
                         aria-label="Edit media"
                       >
@@ -570,7 +690,7 @@ export const MediaLibraryView: React.FC<{
                           setReplaceTargetId(item.id);
                           replaceInputRef.current?.click();
                         }}
-                        className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                        className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
                         title="Replace media file"
                         aria-label="Replace media file"
                       >
@@ -580,7 +700,7 @@ export const MediaLibraryView: React.FC<{
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(item)}
-                      className="rounded-md p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                      className="rounded-lg p-1.5 text-zinc-500 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
                       title="Delete media"
                       aria-label="Delete media"
                     >
@@ -612,7 +732,7 @@ export const MediaLibraryView: React.FC<{
       >
         {previewItem && (
           <div className="space-y-4">
-            <div className="overflow-hidden rounded-lg bg-slate-950 flex items-center justify-center max-h-[65vh]">
+            <div className="overflow-hidden rounded-xl bg-zinc-950 flex items-center justify-center max-h-[65vh]">
               {previewItem.mediaType === 'video' ? (
                 <video
                   src={previewItem.previewUrl}
@@ -629,7 +749,7 @@ export const MediaLibraryView: React.FC<{
                 />
               )}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
               <span>Category: {previewItem.category}</span>
               <span className="font-mono">SHA-256: {previewItem.checksumSha256.slice(0, 16)}…</span>
             </div>
@@ -645,7 +765,7 @@ export const MediaLibraryView: React.FC<{
       >
         <form onSubmit={handleSaveEdit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Title</label>
+            <label className="block text-xs font-medium text-zinc-700 mb-1">Title</label>
             <Input
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
@@ -654,7 +774,7 @@ export const MediaLibraryView: React.FC<{
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Category</label>
+            <label className="block text-xs font-medium text-zinc-700 mb-1">Category</label>
             <Select value={editCategory} onChange={(e) => setEditCategory(e.target.value)}>
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>

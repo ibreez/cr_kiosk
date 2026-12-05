@@ -1,11 +1,41 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
 [build.environment]
-  SECRETS_SCAN_OMIT_KEYS = "DEFAULT_TIMEZONE,S3_REGION"
+  SECRETS_SCAN_OMIT_KEYS = "DEFAULT_TIMEZONE,S3_REGION,STORAGE_PROVIDER,MAX_UPLOAD_MB,HEARTBEAT_TIMEOUT_SEC"
+  SECRETS_SCAN_OMIT_PATHS = "firebase-applet-config.json,dist"
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["pg-native"]
 
 [dev]
-  command = "bun run vite --port 5173 --strictPort"
+  command = "npx vite --port 5173 --strictPort"
   targetPort = 5173
 
 [[redirects]]
-  from = "/player"
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/*"
   to = "/index.html"
   status = 200
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/registerSW.js"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"

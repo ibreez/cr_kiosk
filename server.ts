@@ -1,14 +1,37 @@
 import 'dotenv/config';
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { createApiServer } from './src/app-server.ts';
+import { createExpressApp } from './src/app.ts';
+import { initRealtimeServer } from './src/services/realtime.ts';
 
-const PORT = Number(process.env.PORT || 3000);
+function resolvePort(): number {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--port' && args[i + 1]) {
+      const p = Number(args[i + 1]);
+      if (Number.isFinite(p) && p > 0) return p;
+    } else if (args[i].startsWith('--port=')) {
+      const p = Number(args[i].slice('--port='.length));
+      if (Number.isFinite(p) && p > 0) return p;
+    }
+  }
+  const envPort = Number(process.env.PORT || 0);
+  const nginxPort = Number(process.env.NGINX_PORT || 0);
+  if (envPort > 0 && envPort !== nginxPort) {
+    return envPort;
+  }
+  return Number(process.env.DEFAULT_APP_PORT || 3000);
+}
+
+const PORT = resolvePort();
 const isProduction = process.env.NODE_ENV === 'production';
 
 export async function createAppServer() {
-  const { app, httpServer } = createApiServer();
+  const app = createExpressApp({ serverless: false });
+  const httpServer = http.createServer(app);
+  initRealtimeServer(httpServer);
 
   if (!isProduction) {
     const vite = await createViteServer({

@@ -145,12 +145,21 @@ export const SchedulingView: React.FC<{
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold text-slate-900">Daypart & Campaign Scheduling</h2>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <h2 className="font-display text-2xl font-bold tracking-tight text-zinc-900">
+            Daypart & Campaign Scheduling
+          </h2>
+          <p className="mt-0.5 text-xs text-zinc-500">
             Schedule Breakfast, Lunch, Dinner, and promotional playlists in{' '}
-            <span className="font-mono">{localClock?.timezone || timezone}</span>
-            {localClock ? ` (${localClock.dateStr} ${localClock.timeStr})` : ''}. Overlapping rules
-            resolve by highest priority number.
+            <span className="font-mono text-zinc-700">{localClock?.timezone || timezone}</span>
+            {localClock ? (
+              <span className="font-mono tabular-nums text-zinc-700">
+                {' '}
+                ({localClock.dateStr} {localClock.timeStr})
+              </span>
+            ) : (
+              ''
+            )}
+            . Overlapping rules resolve by highest priority number.
           </p>
         </div>
         <Button variant="primary" onClick={() => setModalOpen(true)}>
@@ -160,7 +169,7 @@ export const SchedulingView: React.FC<{
       </div>
 
       {loading && schedules.length === 0 ? (
-        <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-white" />
+        <div className="h-64 animate-pulse rounded-2xl border border-zinc-200 bg-white" />
       ) : schedules.length === 0 ? (
         <EmptyState
           icon={<CalendarClock className="h-6 w-6" />}
@@ -176,7 +185,7 @@ export const SchedulingView: React.FC<{
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
+              <thead className="border-b-2 border-zinc-900/80 bg-zinc-100/70 font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-600">
                 <tr>
                   <th className="px-5 py-3 font-medium">Campaign / Rule</th>
                   <th className="px-4 py-3 font-medium">Playlist</th>
@@ -188,28 +197,28 @@ export const SchedulingView: React.FC<{
                   <th className="px-5 py-3 font-medium text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-zinc-100">
                 {schedules.map((s) => (
-                  <tr key={s.id} className="hover:bg-slate-50/70">
+                  <tr key={s.id} className="transition-colors hover:bg-zinc-50/80">
                     <td className="px-5 py-3.5">
-                      <div className="font-medium text-slate-900">{s.name}</div>
-                      <div className="font-mono text-[11px] text-slate-500">
+                      <div className="font-medium text-zinc-900">{s.name}</div>
+                      <div className="font-mono text-[11px] text-zinc-500 tabular-nums">
                         {s.startDate} → {s.endDate || 'Ongoing'}
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 font-medium text-slate-800">{s.playlistName}</td>
-                    <td className="px-4 py-3.5 text-slate-600">
+                    <td className="px-4 py-3.5 font-medium text-zinc-800">{s.playlistName}</td>
+                    <td className="px-4 py-3.5 text-zinc-600">
                       {s.outletName} · {s.deviceName}
                     </td>
-                    <td className="px-4 py-3.5 font-mono text-slate-800 tabular-nums">
+                    <td className="px-4 py-3.5 font-mono text-zinc-800 tabular-nums">
                       {s.startTime}–{s.endTime}
                     </td>
-                    <td className="px-4 py-3.5 text-slate-600">
+                    <td className="px-4 py-3.5 text-zinc-600">
                       {s.daysOfWeek.length === 7
                         ? 'Every day'
                         : s.daysOfWeek.map((d) => DAYS[d]?.label).join(', ')}
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono tabular-nums text-slate-800">
+                    <td className="px-4 py-3.5 text-right font-mono tabular-nums text-zinc-800">
                       {s.priority}
                     </td>
                     <td className="px-4 py-3.5">
@@ -217,10 +226,10 @@ export const SchedulingView: React.FC<{
                         type="button"
                         onClick={() => toggleActive(s)}
                         className={cn(
-                          'rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors',
+                          'rounded-lg border px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors',
                           s.isActive
-                            ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            : 'border-zinc-200 bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
                         )}
                       >
                         {s.isActive ? 'Active' : 'Paused'}
@@ -230,7 +239,7 @@ export const SchedulingView: React.FC<{
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(s)}
-                        className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                        className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
                         aria-label={`Delete schedule ${s.name}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -247,7 +256,7 @@ export const SchedulingView: React.FC<{
       {/* Live Device Schedule Resolution Preview */}
       {devices.filter((d) => d.pairingStatus === 'approved').length > 0 && (
         <Card className="p-5">
-          <h3 className="text-sm font-semibold text-slate-900">
+          <h3 className="font-display text-[15px] font-semibold text-zinc-900">
             Active Resolution Preview (Right Now in {timezone})
           </h3>
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -268,13 +277,13 @@ export const SchedulingView: React.FC<{
                 return (
                   <div
                     key={dev.id}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs"
+                    className="rounded-xl border border-zinc-200/90 bg-zinc-50/70 px-4 py-3 text-xs"
                   >
-                    <p className="font-semibold text-slate-900">{dev.name}</p>
-                    <p className="mt-1 text-slate-600">
-                      Playing: <span className="font-medium text-teal-800">{plName}</span>
+                    <p className="font-semibold text-zinc-900">{dev.name}</p>
+                    <p className="mt-1 text-zinc-600">
+                      Playing: <span className="font-medium text-blue-700">{plName}</span>
                     </p>
-                    <p className="mt-0.5 text-slate-500">
+                    <p className="mt-0.5 text-zinc-500">
                       Source:{' '}
                       {resolved.source === 'schedule'
                         ? `Schedule "${resolved.matchedSchedule?.name}" (P${resolved.matchedSchedule?.priority})`
@@ -297,7 +306,7 @@ export const SchedulingView: React.FC<{
       >
         <form onSubmit={handleCreateSchedule} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Schedule Name</label>
+            <label className="block text-xs font-medium text-zinc-700 mb-1">Schedule Name</label>
             <Input
               placeholder="e.g. Breakfast Promotions"
               value={name}
@@ -308,7 +317,7 @@ export const SchedulingView: React.FC<{
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Outlet</label>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">Outlet</label>
               <Select value={outletId} onChange={(e) => setOutletId(e.target.value)} required>
                 {outlets.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -318,7 +327,7 @@ export const SchedulingView: React.FC<{
               </Select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Playlist</label>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">Playlist</label>
               <Select value={playlistId} onChange={(e) => setPlaylistId(e.target.value)} required>
                 {playlists.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -331,7 +340,7 @@ export const SchedulingView: React.FC<{
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
                 Target Screen (Optional)
               </label>
               <Select value={deviceId} onChange={(e) => setDeviceId(e.target.value)}>
@@ -346,7 +355,7 @@ export const SchedulingView: React.FC<{
               </Select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
                 Priority (Higher wins overlaps)
               </label>
               <Input
@@ -362,7 +371,7 @@ export const SchedulingView: React.FC<{
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Start Date</label>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">Start Date</label>
               <Input
                 type="date"
                 value={startDate}
@@ -371,7 +380,7 @@ export const SchedulingView: React.FC<{
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
                 End Date (Optional)
               </label>
               <Input
@@ -381,7 +390,7 @@ export const SchedulingView: React.FC<{
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Start Time</label>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">Start Time</label>
               <Input
                 type="time"
                 value={startTime}
@@ -390,7 +399,7 @@ export const SchedulingView: React.FC<{
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">End Time</label>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">End Time</label>
               <Input
                 type="time"
                 value={endTime}
@@ -401,7 +410,7 @@ export const SchedulingView: React.FC<{
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">Days of Week</label>
+            <label className="block text-xs font-medium text-zinc-700 mb-1.5">Days of Week</label>
             <div className="flex flex-wrap gap-1.5">
               {DAYS.map((d) => {
                 const active = daysOfWeek.includes(d.idx);
@@ -411,10 +420,10 @@ export const SchedulingView: React.FC<{
                     type="button"
                     onClick={() => toggleDay(d.idx)}
                     className={cn(
-                      'rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors',
+                      'rounded-xl border px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors',
                       active
-                        ? 'border-teal-700 bg-teal-700 text-white'
-                        : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:border-zinc-300'
                     )}
                   >
                     {d.label}

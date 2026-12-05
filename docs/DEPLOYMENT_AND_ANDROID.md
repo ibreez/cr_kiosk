@@ -10,14 +10,6 @@
 
 ## 2. Production Deployment & Object Storage (Cloudflare R2 / AWS S3)
 
-### Netlify
-
-Netlify serves the Vite build from `dist` and runs the Express API and Socket.IO on Netlify Server. The `/player` rewrite serves the frontend without intercepting API requests. Netlify Database applies the migrations in `netlify/database/migrations` at deploy time.
-
-Keep Firebase Google sign-in enabled. `ADMIN_ALLOWED_EMAILS` is a comma-separated list of verified Google account emails permitted to access the admin API. On an empty database, have the intended super administrator sign in before adding other accounts to the list. Use the existing R2/S3 configuration for durable media; Netlify Server's filesystem is not suitable for local media storage.
-
-### Standalone Hosting
-
 1. Set environment variables in production (never commit secrets):
    - `STORAGE_PROVIDER=r2` (or `s3`)
    - `S3_ENDPOINT=https://<account_id>.r2.cloudflarestorage.com`
@@ -37,6 +29,14 @@ Keep Firebase Google sign-in enabled. `ADMIN_ALLOWED_EMAILS` is a comma-separate
    npm start
    ```
 4. Always terminate TLS/HTTPS via reverse proxy (Cloud Run, Nginx, Caddy, or Cloudflare) so Service Workers, Cache API, and Device Bearer Tokens operate strictly over HTTPS.
+
+### Netlify Serverless Deployment Checklist
+- **API Routing**: `netlify.toml` routes `/api/*` to `netlify/functions/api.ts` (bundled with `esbuild`). Socket.IO is automatically bypassed in serverless mode in favor of 12–15s HTTP polling and on-read stale-device checks.
+- **Required Netlify Environment Variables**:
+  - `DATABASE_URL` (publicly reachable PostgreSQL URL, e.g., Neon/Supabase/Cloud SQL public IP with `?sslmode=require`) or `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `SQL_SSL=true`.
+  - `MEDIA_SIGNING_SECRET` (64-char random hex) so signed URLs and device pairing handoffs stay valid across serverless invocations.
+  - `STORAGE_PROVIDER=r2` (or `s3`), `S3_ENDPOINT`, `S3_REGION=auto`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (required for persistent media and direct presigned uploads >4 MB; enable `PUT`/`GET` CORS on your bucket for your Netlify domain).
+- **Firebase Console**: Add your `*.netlify.app` and custom domains under **Authentication → Settings → Authorized domains** and ensure **Google** sign-in provider is enabled.
 
 ---
 

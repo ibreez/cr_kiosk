@@ -1,15 +1,16 @@
 import crypto from 'node:crypto';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { deviceCommands, devices } from '../db/schema.ts';
+import { deviceCommands, devices, media } from '../db/schema.ts';
 import { ensureSeeded } from '../db/seed.ts';
 import { requireDeviceAuth, type DeviceRequest } from '../middleware/auth.ts';
 import { buildDeviceManifest } from '../services/manifest.ts';
 import { claimTokenHandoff, generatePairingCode } from '../services/pairingHandoff.ts';
 import { broadcastAdminEvent, recordDeviceSyncUpdate } from '../services/realtime.ts';
+import { deliverMediaObjectToResponse } from '../services/storage.ts';
 
 const router = Router();
 
@@ -18,6 +19,14 @@ const pairingLimiter = rateLimit({
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: (req) => {
+    const nfIp = req.headers['x-nf-client-connection-ip'];
+    if (typeof nfIp === 'string' && nfIp.trim()) return ipKeyGenerator(nfIp.trim());
+    const fwd = req.headers['x-forwarded-for'];
+    if (typeof fwd === 'string' && fwd.trim()) return ipKeyGenerator(fwd.split(',')[0].trim());
+    return req.ip ? ipKeyGenerator(req.ip) : req.socket?.remoteAddress || 'unknown';
+  },
+  validate: { ip: false, xForwardedForHeader: false, keyGeneratorIpFallback: false },
   message: { error: 'Too many pairing requests, please slow down.' },
 });
 
@@ -155,7 +164,7 @@ router.post('/claim-token', pairingLimiter, async (req, res) => {
       return res.status(202).json({ pairingStatus: dev.pairingStatus, claimed: false });
     }
 
-    const rawToken = claimTokenHandoff(code, pairCode);
+    const rawToken = await claimTokenHandoff(code, pairCode);
     if (!rawToken) {
       return res.status(409).json({
         error: 'Pairing token already claimed or expired. Ask an administrator to rotate the device token.',
@@ -195,6 +204,40 @@ router.get('/manifest', requireDeviceAuth, async (req: DeviceRequest, res) => {
   } catch (error) {
     console.error('GET /api/player/manifest failed:', error);
     res.status(500).json({ error: 'Failed to build device manifest' });
+  }
+});
+
+router.get('/media/:mediaId', requireDeviceAuth, async (req: DeviceRequest, res) => {
+  try {
+    const mediaId = String(req.params.mediaId || '').trim();
+    if (!mediaId) {
+      return res.status(400).json({ error: 'Missing mediaId' });
+    }
+
+    const rows = await db
+      .select()
+      .from(media)
+      .where(and(eq(media.id, mediaId), isNull(media.deletedAt)))
+      .limit(1);
+
+    const asset = rows[0];
+    if (!asset) {
+      return res.status(404).json({ error: 'Media asset not found' });
+    }
+
+    return await deliverMediaObjectToResponse(
+      asset.storageProvider,
+      asset.storageKey,
+      asset.mimeType,
+      asset.fileSizeBytes,
+      req,
+      res
+    );
+  } catch (error) {
+    console.error('GET /api/player/media/:mediaId failed:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to stream media asset' });
+    }
   }
 });
 

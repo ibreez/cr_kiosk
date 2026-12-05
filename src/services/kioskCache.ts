@@ -119,31 +119,77 @@ export async function getCachedMediaObjectUrl(mediaId: string): Promise<string |
   return URL.createObjectURL(blob);
 }
 
+async function fetchAndVerifyAsset(
+  url: string,
+  expectedSha256: string,
+  mimeType: string,
+  title: string,
+  headers?: Record<string, string>
+): Promise<{ buffer: ArrayBuffer; mimeType: string }> {
+  const response = await fetch(url, headers ? { headers } : undefined);
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const json = (await response.json()) as { error?: string };
+      if (json?.error) detail = `${detail}: ${json.error}`;
+    } catch {
+      // Non-JSON error response
+    }
+    throw new Error(detail);
+  }
+  const buffer = await response.arrayBuffer();
+  const computedSha = await sha256HexFromBuffer(buffer);
+  if (computedSha !== expectedSha256) {
+    throw new Error(`Checksum mismatch for ${title}`);
+  }
+  return { buffer, mimeType };
+}
+
 async function downloadWithRetry(
   item: ManifestMediaItem,
-  maxRetries = 3
+  deviceToken?: string,
+  maxRetries = 2
 ): Promise<{ buffer: ArrayBuffer; mimeType: string }> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      const response = await fetch(item.downloadUrl, { cache: 'no-store' });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+      return await fetchAndVerifyAsset(
+        item.downloadUrl,
+        item.checksumSha256,
+        item.mimeType,
+        item.title
+      );
+    } catch (directErr) {
+      lastErr = directErr;
+      // Fallback to same-origin authenticated proxy (bypasses missing R2 GET CORS for <=5MB files)
+      if (deviceToken && item.proxyUrl) {
+        try {
+          const separator = item.proxyUrl.includes('?') ? '&' : '?';
+          return await fetchAndVerifyAsset(
+            `${item.proxyUrl}${separator}proxy=1`,
+            item.checksumSha256,
+            item.mimeType,
+            item.title,
+            { Authorization: `Bearer ${deviceToken}` }
+          );
+        } catch (proxyErr) {
+          lastErr = proxyErr;
+        }
       }
-      const buffer = await response.arrayBuffer();
-      const computedSha = await sha256HexFromBuffer(buffer);
-      if (computedSha !== item.checksumSha256) {
-        throw new Error(`Checksum mismatch for ${item.title}`);
-      }
-      return { buffer, mimeType: item.mimeType };
-    } catch (err) {
-      lastErr = err;
       if (attempt < maxRetries) {
-        await new Promise((r) => setTimeout(r, 800 * attempt));
+        await new Promise((r) => setTimeout(r, 600 * attempt));
       }
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error(`Download failed for ${item.title}`);
+}
+
+export interface SyncManifestStats {
+  filesTotal: number;
+  filesDownloaded: number;
+  bytesDownloaded: number;
+  failedCount: number;
+  errors: Array<{ mediaId: string; title: string; error: string }>;
 }
 
 export async function synchronizeManifestAtomically(
@@ -152,8 +198,9 @@ export async function synchronizeManifestAtomically(
     filesTotal: number;
     filesDownloaded: number;
     bytesDownloaded: number;
-  }) => void
-): Promise<{ filesTotal: number; filesDownloaded: number; bytesDownloaded: number }> {
+  }) => void,
+  deviceToken?: string
+): Promise<SyncManifestStats> {
   const checksumMap = (await kvGet<Record<string, string>>('checksums')) || {};
   const cache = 'caches' in window ? await caches.open(CACHE_NAME) : null;
 
@@ -179,7 +226,10 @@ export async function synchronizeManifestAtomically(
   let filesDownloaded = 0;
   let bytesDownloaded = 0;
   const filesTotal = needed.length;
-  onProgress?.({ filesTotal, filesDownloaded, bytesDownloaded });
+  const errors: Array<{ mediaId: string; title: string; error: string }> = [];
+  if (filesTotal > 0) {
+    onProgress?.({ filesTotal, filesDownloaded, bytesDownloaded });
+  }
 
   // Download missing/modified files with bounded concurrency
   const concurrency = Math.max(1, Math.min(4, manifest.security.maxDownloadConcurrency || 2));
@@ -189,18 +239,26 @@ export async function synchronizeManifestAtomically(
     while (cursor < needed.length) {
       const idx = cursor++;
       const item = needed[idx];
-      const { buffer, mimeType } = await downloadWithRetry(item);
-      if (cache) {
-        const res = new Response(buffer, {
-          status: 200,
-          headers: { 'Content-Type': mimeType, 'Content-Length': String(buffer.byteLength) },
+      try {
+        const { buffer, mimeType } = await downloadWithRetry(item, deviceToken);
+        if (cache) {
+          const res = new Response(buffer, {
+            status: 200,
+            headers: { 'Content-Type': mimeType, 'Content-Length': String(buffer.byteLength) },
+          });
+          await cache.put(mediaCacheKey(item.mediaId), res);
+        }
+        checksumMap[item.mediaId] = item.checksumSha256;
+        filesDownloaded++;
+        bytesDownloaded += buffer.byteLength;
+        onProgress?.({ filesTotal, filesDownloaded, bytesDownloaded });
+      } catch (err) {
+        errors.push({
+          mediaId: item.mediaId,
+          title: item.title,
+          error: err instanceof Error ? err.message : 'Download failed',
         });
-        await cache.put(mediaCacheKey(item.mediaId), res);
       }
-      checksumMap[item.mediaId] = item.checksumSha256;
-      filesDownloaded++;
-      bytesDownloaded += buffer.byteLength;
-      onProgress?.({ filesTotal, filesDownloaded, bytesDownloaded });
     }
   }
 
@@ -219,11 +277,17 @@ export async function synchronizeManifestAtomically(
     }
   }
 
-  // Commit checksums and manifest atomically ONLY after all downloads & SHA-256 checks succeed
+  // Commit checksums and manifest so cached assets + online fallbacks are immediately available
   await kvSet('checksums', checksumMap);
   await kvSet('manifest', manifest);
 
-  return { filesTotal, filesDownloaded, bytesDownloaded };
+  return {
+    filesTotal,
+    filesDownloaded,
+    bytesDownloaded,
+    failedCount: errors.length,
+    errors,
+  };
 }
 
 export async function estimateStorageUsageMb(): Promise<{ usedMb: number; availableMb: number } | null> {
