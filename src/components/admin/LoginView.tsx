@@ -15,7 +15,7 @@ export const LoginView: React.FC<{ onOpenPlayer: () => void }> = ({ onOpenPlayer
             <Tv className="h-4.5 w-4.5" />
           </div>
           <span className="font-display text-lg font-bold tracking-tight text-white">
-            BistroScreen Signage CMS
+            CR KIOSK CMS
           </span>
         </div>
         <div className="flex items-center gap-3">
