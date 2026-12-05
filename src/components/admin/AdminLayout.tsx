@@ -78,7 +78,7 @@ export const AdminLayout: React.FC<{
             <Tv className="h-4 w-4" />
           </div>
           <span className="font-display truncate text-[15px] font-bold tracking-tight text-white">
-            BistroScreen CMS
+            CR KIOSK CMS
           </span>
         </div>
         <button
