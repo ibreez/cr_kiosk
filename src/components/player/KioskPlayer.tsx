@@ -679,7 +679,7 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white -rotate-6 shadow-[3px_3px_0_0_rgba(255,255,255,0.2)]">
               <Tv className="h-5 w-5" />
             </div>
-            <span className="font-display text-lg font-bold tracking-tight text-white">BistroScreen Kiosk Player</span>
+            <span className="font-display text-lg font-bold tracking-tight text-white">CR Kiosk Player</span>
           </div>
           <div className="flex items-center gap-3">
             <PWAInstallButton variant="dark" />
