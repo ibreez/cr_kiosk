@@ -116,7 +116,7 @@ function AppShell() {
   if (loading) {
     return (
       <div className="bs-ink-login bs-eyebrow flex min-h-screen items-center justify-center text-zinc-300 !text-xs">
-        Loading BistroScreen Signage CMS...
+        Loading CR KIOSK Screen CMS...
       </div>
     );
   }
