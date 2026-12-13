@@ -86,6 +86,24 @@
   }
 }
 
+@keyframes bsTransSlowSwayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bsSlowSwayDrift {
+  from {
+    transform: scale(1.065) translate3d(-1.4%, 0.6%, 0);
+  }
+  to {
+    transform: scale(1) translate3d(0.6%, -0.4%, 0);
+  }
+}
+
 @keyframes bsTransWarmDissolveIn {
   0% {
     opacity: 0;
@@ -95,6 +113,19 @@
   100% {
     opacity: 1;
     filter: blur(0) brightness(1) sepia(0);
+    transform: scale(1);
+  }
+}
+
+@keyframes bsTransGoldenGlazeIn {
+  0% {
+    opacity: 0;
+    filter: blur(6px) brightness(1.24) contrast(1.08) saturate(1.2);
+    transform: scale(1.025);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0) brightness(1) contrast(1) saturate(1);
     transform: scale(1);
   }
 }
@@ -112,6 +143,43 @@
   }
 }
 
+@keyframes bsTransLinenPartIn {
+  0% {
+    opacity: 0.25;
+    clip-path: inset(0 50% 0 50%);
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0%);
+    transform: scale(1);
+  }
+}
+
+@keyframes bsTransHorizonUnveilIn {
+  0% {
+    opacity: 0.4;
+    clip-path: polygon(0 0, 0 0, 0 0);
+  }
+  100% {
+    opacity: 1;
+    clip-path: polygon(0 0, 220% 0, 0 220%);
+  }
+}
+
+@keyframes bsTransVenetianLouversIn {
+  0% {
+    opacity: 0.2;
+    clip-path: inset(28% 0 28% 0);
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0% 0 0% 0);
+    transform: scale(1);
+  }
+}
+
 @keyframes bsTransGlideUpIn {
   0% {
     opacity: 0;
@@ -125,12 +193,47 @@
 
 @keyframes bsTransPlatePanIn {
   0% {
-    opacity: 0;
-    transform: translate3d(4%, 0, 0);
+    opacity: 0.15;
+    transform: translate3d(6%, 0, 0);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bsOutPlatePan {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0.35;
+    transform: translate3d(-4%, 0, 0);
+  }
+}
+
+@keyframes bsTransCellarDepthIn {
+  0% {
+    opacity: 0;
+    transform: scale(1.09);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bsOutCellarDepth {
+  0% {
+    opacity: 1;
+    filter: brightness(1);
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.15;
+    filter: brightness(0.65);
+    transform: scale(0.93);
   }
 }
 
@@ -173,12 +276,37 @@
   will-change: transform;
 }
 
+.bs-trans-slow_sway {
+  animation: bsTransSlowSwayIn 1250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bs-slow-sway-drift {
+  animation: bsSlowSwayDrift 14s linear forwards;
+  will-change: transform;
+}
+
 .bs-trans-warm_dissolve {
   animation: bsTransWarmDissolveIn 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.bs-trans-golden_glaze {
+  animation: bsTransGoldenGlazeIn 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .bs-trans-silk_veil {
   animation: bsTransSilkVeilIn 950ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
+}
+
+.bs-trans-linen_part {
+  animation: bsTransLinenPartIn 1000ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bs-trans-horizon_unveil {
+  animation: bsTransHorizonUnveilIn 1050ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bs-trans-venetian_louvers {
+  animation: bsTransVenetianLouversIn 950ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .bs-trans-glide_up {
@@ -186,7 +314,19 @@
 }
 
 .bs-trans-plate_pan {
-  animation: bsTransPlatePanIn 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransPlatePanIn 950ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bs-out-plate_pan {
+  animation: bsOutPlatePan 950ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bs-trans-cellar_depth {
+  animation: bsTransCellarDepthIn 1050ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bs-out-cellar_depth {
+  animation: bsOutCellarDepth 1050ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .bs-trans-zoom_settle {
@@ -205,10 +345,19 @@
   .bs-trans-fade,
   .bs-trans-ken_burns,
   .bs-ken-burns-drift,
+  .bs-trans-slow_sway,
+  .bs-slow-sway-drift,
   .bs-trans-warm_dissolve,
+  .bs-trans-golden_glaze,
   .bs-trans-silk_veil,
+  .bs-trans-linen_part,
+  .bs-trans-horizon_unveil,
+  .bs-trans-venetian_louvers,
   .bs-trans-glide_up,
   .bs-trans-plate_pan,
+  .bs-out-plate_pan,
+  .bs-trans-cellar_depth,
+  .bs-out-cellar_depth,
   .bs-trans-zoom_settle,
   .bs-trans-iris_bloom {
     animation: none !important;
