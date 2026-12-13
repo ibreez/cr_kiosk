@@ -14,8 +14,15 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import {
+  SLIDE_TRANSITIONS,
+  getTransitionMeta,
+  normalizeTransitionType,
+  type SlideTransitionType,
+} from '../../lib/transitions';
 import { cn, formatDuration } from '../../lib/utils';
 import type { MediaAsset, PlaylistRecord } from '../../types/signage';
+import { SignageSlideStage } from '../player/SignageSlideStage';
 import {
   Button,
   Card,
@@ -31,7 +38,7 @@ interface DraftItem {
   media: MediaAsset;
   durationSec: number | null;
   playToCompletion: boolean;
-  transitionType: 'fade' | 'none' | null;
+  transitionType: SlideTransitionType | null;
 }
 
 export const PlaylistsView: React.FC<{
@@ -48,7 +55,7 @@ export const PlaylistsView: React.FC<{
   const [editName, setEditName] = useState('');
   const [editOutletId, setEditOutletId] = useState<string>('');
   const [editDefaultDuration, setEditDefaultDuration] = useState(10);
-  const [editTransition, setEditTransition] = useState<'fade' | 'none'>('fade');
+  const [editTransition, setEditTransition] = useState<SlideTransitionType>('fade');
   const [draftItems, setDraftItems] = useState<DraftItem[]>([]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -61,7 +68,7 @@ export const PlaylistsView: React.FC<{
   const [newName, setNewName] = useState('');
   const [newOutletId, setNewOutletId] = useState('');
   const [newDuration, setNewDuration] = useState(10);
-  const [newTransition, setNewTransition] = useState<'fade' | 'none'>('fade');
+  const [newTransition, setNewTransition] = useState<SlideTransitionType>('fade');
 
   const [deleteTarget, setDeleteTarget] = useState<PlaylistRecord | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -97,7 +104,7 @@ export const PlaylistsView: React.FC<{
     setEditName(selectedPlaylist.name);
     setEditOutletId(selectedPlaylist.outletId || '');
     setEditDefaultDuration(selectedPlaylist.defaultImageDurationSec || 10);
-    setEditTransition(selectedPlaylist.transitionType || 'fade');
+    setEditTransition(normalizeTransitionType(selectedPlaylist.transitionType, 'fade'));
     setDraftItems(
       selectedPlaylist.items.map((it, idx) => ({
         localKey: `${it.id}-${idx}`,
@@ -241,7 +248,7 @@ export const PlaylistsView: React.FC<{
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="font-display text-2xl font-bold tracking-tight text-zinc-900">
+          <h2 className="text-xl font-semibold tracking-tight text-zinc-900">
             Playlists & Playback Order
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500">
@@ -427,13 +434,19 @@ export const PlaylistsView: React.FC<{
                   <Select
                     value={editTransition}
                     onChange={(e) => {
-                      setEditTransition(e.target.value === 'none' ? 'none' : 'fade');
+                      setEditTransition(normalizeTransitionType(e.target.value, 'fade'));
                       setDirty(true);
                     }}
                   >
-                    <option value="fade">Smooth Crossfade</option>
-                    <option value="none">Instant Cut (None)</option>
+                    {SLIDE_TRANSITIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </Select>
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    {getTransitionMeta(editTransition).description}
+                  </p>
                 </div>
               </div>
 
@@ -490,6 +503,31 @@ export const PlaylistsView: React.FC<{
                               : 'Image slide'}
                           </p>
                         </div>
+
+                        <select
+                          value={item.transitionType || ''}
+                          onChange={(e) => {
+                            const val = e.target.value
+                              ? normalizeTransitionType(e.target.value, 'fade')
+                              : null;
+                            setDraftItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, transitionType: val } : row
+                              )
+                            );
+                            setDirty(true);
+                          }}
+                          aria-label="Slide transition override"
+                          title="Slide transition (optional override)"
+                          className="max-w-[132px] truncate rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-700 focus:border-blue-600 focus:outline-none cursor-pointer"
+                        >
+                          <option value="">Default ({getTransitionMeta(editTransition).label})</option>
+                          {SLIDE_TRANSITIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
 
                         {item.media.mediaType === 'image' && (
                           <div className="flex items-center gap-1 shrink-0">
@@ -648,10 +686,13 @@ export const PlaylistsView: React.FC<{
               <label className="block text-xs font-medium text-zinc-700 mb-1">Transition</label>
               <Select
                 value={newTransition}
-                onChange={(e) => setNewTransition(e.target.value === 'none' ? 'none' : 'fade')}
+                onChange={(e) => setNewTransition(normalizeTransitionType(e.target.value, 'fade'))}
               >
-                <option value="fade">Fade</option>
-                <option value="none">None</option>
+                {SLIDE_TRANSITIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </Select>
             </div>
           </div>
@@ -671,35 +712,36 @@ export const PlaylistsView: React.FC<{
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
         title={`Preview: ${editName}`}
-        subtitle={`Slide ${previewIndex + 1} of ${draftItems.length}`}
+        subtitle={`Slide ${previewIndex + 1} of ${draftItems.length} · ${
+          getTransitionMeta(draftItems[previewIndex]?.transitionType || editTransition).label
+        }`}
         maxWidth="max-w-4xl"
       >
         {draftItems[previewIndex] && (
           <div className="space-y-4">
-            <div className="aspect-video w-full overflow-hidden rounded-xl bg-black flex items-center justify-center">
-              {draftItems[previewIndex].media.mediaType === 'video' ? (
-                <video
-                  key={draftItems[previewIndex].localKey}
-                  src={draftItems[previewIndex].media.previewUrl}
-                  autoPlay
-                  muted
-                  controls
-                  onEnded={() => setPreviewIndex((prev) => (prev + 1) % draftItems.length)}
-                  className="h-full w-full object-contain"
-                />
-              ) : (
-                <img
-                  key={draftItems[previewIndex].localKey}
-                  src={draftItems[previewIndex].media.previewUrl}
-                  alt={draftItems[previewIndex].media.title}
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-contain"
-                />
-              )}
+            <div className="aspect-video w-full overflow-hidden rounded-xl bg-black">
+              <SignageSlideStage
+                slide={{
+                  slideKey: `${draftItems[previewIndex].localKey}-${previewIndex}`,
+                  mediaType: draftItems[previewIndex].media.mediaType,
+                  src: draftItems[previewIndex].media.previewUrl,
+                  title: draftItems[previewIndex].media.title,
+                }}
+                transitionType={normalizeTransitionType(
+                  draftItems[previewIndex].transitionType || editTransition,
+                  'fade'
+                )}
+                fit="contain"
+                videoControls
+                onVideoEnded={() => setPreviewIndex((prev) => (prev + 1) % draftItems.length)}
+              />
             </div>
-            <div className="flex items-center justify-between text-xs text-zinc-600">
-              <span>{draftItems[previewIndex].media.title}</span>
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between gap-3 text-xs text-zinc-600">
+              <span className="truncate">
+                {draftItems[previewIndex].media.title} ·{' '}
+                {getTransitionMeta(draftItems[previewIndex].transitionType || editTransition).label}
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
                 <Button
                   size="sm"
                   variant="outline"
