@@ -1,3 +1,5 @@
+import type { SlideTransitionType } from '../lib/transitions';
+
 export type AdminSection =
   | 'overview'
   | 'media'
@@ -52,7 +54,7 @@ export interface PlaylistItemRecord {
   sortOrder: number;
   durationSec: number | null;
   playToCompletion: boolean;
-  transitionType: 'fade' | 'none' | null;
+  transitionType: SlideTransitionType | null;
   media: MediaAsset;
 }
 
@@ -64,7 +66,7 @@ export interface PlaylistRecord {
   outletName?: string | null;
   currentVersion: number;
   defaultImageDurationSec: number;
-  transitionType: 'fade' | 'none';
+  transitionType: SlideTransitionType;
   isActive: boolean;
   itemCount: number;
   totalDurationSec: number;
