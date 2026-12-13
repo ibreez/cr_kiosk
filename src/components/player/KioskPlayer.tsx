@@ -19,8 +19,10 @@ import {
 } from '../../services/kioskCache';
 import type { DeviceManifestPayload, ManifestMediaItem, ManifestPlaylist } from '../../services/manifest';
 import { resolveActiveScheduleForDevice } from '../../services/scheduler';
+import { normalizeTransitionType } from '../../lib/transitions';
 import { PWAInstallButton } from '../PWAInstallButton';
 import { Button, Card, Input } from '../ui/Primitives';
+import { SignageSlideStage } from './SignageSlideStage';
 
 export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk }) => {
   const isOnline = useOnlineStatus();
@@ -40,7 +42,6 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
   const [activePlaylist, setActivePlaylist] = useState<ManifestPlaylist | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [resolvedUrls, setResolvedUrls] = useState<Record<string, string>>({});
-  const [fadeVisible, setFadeVisible] = useState(true);
 
   // Sync & Socket telemetry (never rendered during normal playback)
   const [socketConnected, setSocketConnected] = useState(false);
@@ -613,17 +614,8 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
 
   const advanceSlide = useCallback(() => {
     if (playlistItems.length === 0) return;
-    const useFade = (currentItem?.transitionType || activePlaylist?.transitionType || 'fade') === 'fade';
-    if (useFade) {
-      setFadeVisible(false);
-      window.setTimeout(() => {
-        setCurrentIndex((prev) => (prev + 1) % playlistItems.length);
-        setFadeVisible(true);
-      }, 280);
-    } else {
-      setCurrentIndex((prev) => (prev + 1) % playlistItems.length);
-    }
-  }, [activePlaylist?.transitionType, currentItem?.transitionType, playlistItems.length]);
+    setCurrentIndex((prev) => (prev + 1) % playlistItems.length);
+  }, [playlistItems.length]);
 
   useEffect(() => {
     if (!currentItem || currentItem.mediaType === 'video') return;
@@ -673,13 +665,13 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
   // Pairing Screen (shown only when device is not yet paired)
   if (!credentials) {
     return (
-      <div className="bs-ink-login min-h-screen text-slate-100 flex flex-col justify-between p-6">
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between p-6">
         <header className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white -rotate-6 shadow-[3px_3px_0_0_rgba(255,255,255,0.2)]">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-600 text-white">
               <Tv className="h-5 w-5" />
             </div>
-            <span className="font-display text-lg font-bold tracking-tight text-white">CR Kiosk Player</span>
+            <span className="text-base font-semibold text-white">BistroScreen Kiosk Player</span>
           </div>
           <div className="flex items-center gap-3">
             <PWAInstallButton variant="dark" />
@@ -690,9 +682,9 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
         </header>
 
         <main className="mx-auto my-auto w-full max-w-xl py-10">
-          <Card className="bs-card-dark bs-rise !border-white/10 p-9 text-slate-100">
-            <h1 className="font-display text-3xl font-bold leading-tight tracking-tight text-white">Pair This Display</h1>
-            <p className="mt-2 text-xs text-slate-400 leading-relaxed">
+          <Card className="border-slate-800 bg-slate-900 p-8 text-slate-100">
+            <h1 className="text-xl font-semibold text-white">Pair This Display</h1>
+            <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
               Approve this display inside the Admin CMS under <strong>Devices</strong> using the
               pairing code below. Once approved, playback starts automatically and caches media for
               offline use.
@@ -700,14 +692,14 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
 
             <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-                <p className="bs-eyebrow text-slate-400">Device ID</p>
+                <p className="text-xs text-slate-400">Device ID</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-white">
                   {deviceCode || 'Generating...'}
                 </p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-                <p className="bs-eyebrow text-slate-400">Pairing Code</p>
-                <p className="mt-1 font-mono text-3xl font-bold tracking-[0.3em] text-teal-400 [text-shadow:0_0_24px_rgba(255,127,54,0.55)]">
+                <p className="text-xs text-slate-400">Pairing Code</p>
+                <p className="mt-1 font-mono text-2xl font-bold tracking-widest text-teal-400">
                   {pairingCode || '••••••'}
                 </p>
               </div>
@@ -742,7 +734,7 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
           </Card>
         </main>
 
-        <footer className="bs-eyebrow text-center !text-[10px] text-slate-500">
+        <footer className="text-center text-xs text-slate-500">
           Android PWA Kiosk Mode · Offline Cache Enabled
         </footer>
       </div>
@@ -779,48 +771,30 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
       )}
 
       {currentItem ? (
-        <div
-          className={`h-full w-full flex items-center justify-center transition-opacity duration-300 ${
-            fadeVisible ? 'opacity-100' : 'opacity-0'
-          }`}
-        >
-          {currentItem.mediaType === 'video' ? (
-            <video
-              key={`${currentItem.itemId}-${currentIndex}-${mediaReloadNonce}`}
-              src={resolvedUrls[currentItem.mediaId] || currentItem.downloadUrl}
-              autoPlay
-              muted
-              playsInline
-              onEnded={advanceSlide}
-              onError={() => {
-                if (playlistItems.length > 1) {
-                  advanceSlide();
-                } else {
-                  window.setTimeout(() => setMediaReloadNonce((n) => n + 1), 4000);
-                }
-              }}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <img
-              key={`${currentItem.itemId}-${currentIndex}-${mediaReloadNonce}`}
-              src={resolvedUrls[currentItem.mediaId] || currentItem.downloadUrl}
-              alt=""
-              referrerPolicy="no-referrer"
-              onError={() => {
-                if (playlistItems.length > 1) {
-                  advanceSlide();
-                } else {
-                  window.setTimeout(() => setMediaReloadNonce((n) => n + 1), 4000);
-                }
-              }}
-              className="h-full w-full object-cover"
-            />
+        <SignageSlideStage
+          slide={{
+            slideKey: `${currentItem.itemId}-${currentIndex}-${mediaReloadNonce}`,
+            mediaType: currentItem.mediaType,
+            src: resolvedUrls[currentItem.mediaId] || currentItem.downloadUrl,
+            title: currentItem.title,
+          }}
+          transitionType={normalizeTransitionType(
+            currentItem.transitionType || activePlaylist?.transitionType,
+            'fade'
           )}
-        </div>
+          fit="cover"
+          onVideoEnded={advanceSlide}
+          onMediaError={() => {
+            if (playlistItems.length > 1) {
+              advanceSlide();
+            } else {
+              window.setTimeout(() => setMediaReloadNonce((n) => n + 1), 4000);
+            }
+          }}
+        />
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center text-center text-slate-500 p-8">
-          <Tv className="h-14 w-14 text-teal-600/60" />
+          <Tv className="h-12 w-12 text-slate-700" />
           <p className="mt-4 text-sm font-medium text-slate-400">
             {credentials.deviceName} ({credentials.deviceCode})
           </p>
@@ -836,10 +810,10 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
       {pinPromptOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="bs-fade fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm cursor-default"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 cursor-default"
         >
-          <Card className="bs-card-dark bs-rise w-full max-w-sm !border-white/10 p-6 text-slate-100">
-            <h2 className="font-display text-xl font-semibold text-white">Kiosk Administrator PIN</h2>
+          <Card className="w-full max-w-sm border-slate-800 bg-slate-900 p-6 text-slate-100">
+            <h2 className="text-base font-semibold text-white">Kiosk Administrator PIN</h2>
             <p className="mt-1 text-xs text-slate-400">
               Enter the kiosk PIN to inspect device status or exit playback.
             </p>
@@ -875,12 +849,12 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
       {adminMenuOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="bs-fade fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm cursor-default"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 cursor-default"
         >
-          <Card className="bs-card-dark bs-rise w-full max-w-md !border-white/10 p-6 text-slate-100 space-y-5">
+          <Card className="w-full max-w-md border-slate-800 bg-slate-900 p-6 text-slate-100 space-y-5">
             <div className="flex items-start justify-between border-b border-slate-800 pb-3">
               <div>
-                <h2 className="font-display text-xl font-semibold text-white">{credentials.deviceName}</h2>
+                <h2 className="text-base font-semibold text-white">{credentials.deviceName}</h2>
                 <p className="font-mono text-xs text-slate-400">{credentials.deviceCode}</p>
               </div>
               <span className="inline-flex items-center gap-1.5 text-xs font-medium">
@@ -902,29 +876,29 @@ export const KioskPlayer: React.FC<{ onExitKiosk: () => void }> = ({ onExitKiosk
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                <p className="bs-eyebrow !text-[10px] text-slate-400">Current Playlist</p>
+                <p className="text-slate-400">Current Playlist</p>
                 <p className="mt-1 font-medium text-white truncate">
                   {activePlaylist ? `${activePlaylist.name} (v${activePlaylist.version})` : 'None'}
                 </p>
               </div>
               <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                <p className="bs-eyebrow !text-[10px] text-slate-400">Last Sync</p>
+                <p className="text-slate-400">Last Sync</p>
                 <p className="mt-1 font-mono text-white">{lastSyncText}</p>
               </div>
               <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                <p className="bs-eyebrow !text-[10px] text-slate-400">Cache Used</p>
+                <p className="text-slate-400">Cache Used</p>
                 <p className="mt-1 font-mono text-white">
                   {storageStats ? `${storageStats.usedMb} MB` : '—'}
                 </p>
               </div>
               <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                <p className="bs-eyebrow !text-[10px] text-slate-400">Available Space</p>
+                <p className="text-slate-400">Available Space</p>
                 <p className="mt-1 font-mono text-white">
                   {storageStats ? `${storageStats.availableMb} MB` : '—'}
                 </p>
               </div>
               <div className="col-span-2 rounded-lg border border-slate-800 bg-slate-950 p-3 flex items-center justify-between">
-                <span className="bs-eyebrow !text-[10px] text-slate-400">Screen Wake Lock</span>
+                <span className="text-slate-400">Screen Wake Lock</span>
                 <span className="font-mono text-white">
                   {wakeLockStatus === 'wake-lock'
                     ? 'Active (Native Wake Lock)'
