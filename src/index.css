@@ -264,11 +264,11 @@
 }
 
 .bs-trans-fade {
-  animation: bsTransFadeIn 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransFadeIn 2000ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .bs-trans-ken_burns {
-  animation: bsTransKenBurnsIn 1100ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransKenBurnsIn 2200ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .bs-ken-burns-drift {
@@ -277,7 +277,7 @@
 }
 
 .bs-trans-slow_sway {
-  animation: bsTransSlowSwayIn 1250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransSlowSwayIn 2400ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .bs-slow-sway-drift {
@@ -286,55 +286,55 @@
 }
 
 .bs-trans-warm_dissolve {
-  animation: bsTransWarmDissolveIn 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransWarmDissolveIn 2200ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .bs-trans-golden_glaze {
-  animation: bsTransGoldenGlazeIn 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransGoldenGlazeIn 2200ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .bs-trans-silk_veil {
-  animation: bsTransSilkVeilIn 950ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  animation: bsTransSilkVeilIn 1900ms cubic-bezier(0.37, 0, 0.2, 1) both;
 }
 
 .bs-trans-linen_part {
-  animation: bsTransLinenPartIn 1000ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransLinenPartIn 2000ms cubic-bezier(0.37, 0, 0.2, 1) both;
 }
 
 .bs-trans-horizon_unveil {
-  animation: bsTransHorizonUnveilIn 1050ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransHorizonUnveilIn 2100ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .bs-trans-venetian_louvers {
-  animation: bsTransVenetianLouversIn 950ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: bsTransVenetianLouversIn 1900ms cubic-bezier(0.37, 0, 0.2, 1) both;
 }
 
 .bs-trans-glide_up {
-  animation: bsTransGlideUpIn 850ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: bsTransGlideUpIn 1800ms cubic-bezier(0.33, 0, 0.2, 1) both;
 }
 
 .bs-trans-plate_pan {
-  animation: bsTransPlatePanIn 950ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransPlatePanIn 1900ms cubic-bezier(0.37, 0, 0.2, 1) both;
 }
 
 .bs-out-plate_pan {
-  animation: bsOutPlatePan 950ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsOutPlatePan 1900ms cubic-bezier(0.37, 0, 0.2, 1) both;
 }
 
 .bs-trans-cellar_depth {
-  animation: bsTransCellarDepthIn 1050ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: bsTransCellarDepthIn 2100ms cubic-bezier(0.37, 0, 0.2, 1) both;
 }
 
 .bs-out-cellar_depth {
-  animation: bsOutCellarDepth 1050ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: bsOutCellarDepth 2100ms cubic-bezier(0.37, 0, 0.2, 1) both;
 }
 
 .bs-trans-zoom_settle {
-  animation: bsTransZoomSettleIn 1000ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: bsTransZoomSettleIn 2000ms cubic-bezier(0.37, 0, 0.2, 1) both;
 }
 
 .bs-trans-iris_bloom {
-  animation: bsTransIrisBloomIn 1000ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bsTransIrisBloomIn 2000ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .bs-trans-none {
