@@ -20,13 +20,24 @@ interface SignageSlideStageProps {
 const TRANSITION_CLASS: Record<SlideTransitionType, string> = {
   fade: 'bs-trans-fade',
   ken_burns: 'bs-trans-ken_burns',
+  slow_sway: 'bs-trans-slow_sway',
   warm_dissolve: 'bs-trans-warm_dissolve',
+  golden_glaze: 'bs-trans-golden_glaze',
   silk_veil: 'bs-trans-silk_veil',
+  linen_part: 'bs-trans-linen_part',
+  horizon_unveil: 'bs-trans-horizon_unveil',
+  venetian_louvers: 'bs-trans-venetian_louvers',
   glide_up: 'bs-trans-glide_up',
   plate_pan: 'bs-trans-plate_pan',
+  cellar_depth: 'bs-trans-cellar_depth',
   zoom_settle: 'bs-trans-zoom_settle',
   iris_bloom: 'bs-trans-iris_bloom',
   none: 'bs-trans-none',
+};
+
+const OUTGOING_CLASS: Partial<Record<SlideTransitionType, string>> = {
+  plate_pan: 'bs-out-plate_pan',
+  cellar_depth: 'bs-out-cellar_depth',
 };
 
 /**
@@ -63,7 +74,13 @@ export const SignageSlideStage: React.FC<SignageSlideStageProps> = ({
 
   const objectFitClass = fit === 'contain' ? 'object-contain' : 'object-cover';
   const enterClass = TRANSITION_CLASS[transitionType] || 'bs-trans-fade';
-  const isKenBurns = transitionType === 'ken_burns';
+  const exitClass = OUTGOING_CLASS[transitionType] || '';
+  const driftClass =
+    transitionType === 'ken_burns'
+      ? 'bs-ken-burns-drift'
+      : transitionType === 'slow_sway'
+        ? 'bs-slow-sway-drift'
+        : '';
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-black">
@@ -71,7 +88,7 @@ export const SignageSlideStage: React.FC<SignageSlideStageProps> = ({
         <div
           key={`out-${outgoingSlide.slideKey}`}
           aria-hidden="true"
-          className="absolute inset-0 z-0 flex items-center justify-center bg-black"
+          className={`absolute inset-0 z-0 flex items-center justify-center bg-black ${exitClass}`}
         >
           {outgoingSlide.mediaType === 'video' ? (
             <video
@@ -112,7 +129,7 @@ export const SignageSlideStage: React.FC<SignageSlideStageProps> = ({
             alt=""
             referrerPolicy="no-referrer"
             onError={onMediaError}
-            className={`h-full w-full ${objectFitClass} ${isKenBurns ? 'bs-ken-burns-drift' : ''}`}
+            className={`h-full w-full ${objectFitClass} ${driftClass}`}
           />
         )}
       </div>
