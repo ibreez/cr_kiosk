@@ -14,6 +14,7 @@ import {
 import { recordActivity } from './audit.ts';
 import { resolveActiveScheduleForDevice, type SchedulableRule } from './scheduler.ts';
 import { getSignedDownloadUrl } from './storage.ts';
+import { normalizeTransitionType, type SlideTransitionType } from '../lib/transitions.ts';
 
 export interface ManifestMediaItem {
   itemId: string;
@@ -23,7 +24,7 @@ export interface ManifestMediaItem {
   mimeType: string;
   durationSec: number;
   playToCompletion: boolean;
-  transitionType: 'fade' | 'none';
+  transitionType: SlideTransitionType;
   sortOrder: number;
   checksumSha256: string;
   fileSizeBytes: number;
@@ -38,7 +39,7 @@ export interface ManifestPlaylist {
   name: string;
   version: number;
   defaultImageDurationSec: number;
-  transitionType: 'fade' | 'none';
+  transitionType: SlideTransitionType;
   items: ManifestMediaItem[];
 }
 
@@ -193,10 +194,10 @@ export async function buildDeviceManifest(deviceId: string): Promise<DeviceManif
                 ? m.durationSec || 0
                 : item.durationSec || pl.defaultImageDurationSec || 10,
             playToCompletion: m.mediaType === 'video' ? item.playToCompletion : false,
-            transitionType:
-              (item.transitionType as 'fade' | 'none' | null) ||
-              (pl.transitionType as 'fade' | 'none') ||
-              'fade',
+            transitionType: normalizeTransitionType(
+              item.transitionType,
+              normalizeTransitionType(pl.transitionType, 'fade')
+            ),
             sortOrder: item.sortOrder,
             checksumSha256: m.checksumSha256,
             fileSizeBytes: m.fileSizeBytes,
@@ -213,7 +214,7 @@ export async function buildDeviceManifest(deviceId: string): Promise<DeviceManif
         name: pl.name,
         version: pl.currentVersion,
         defaultImageDurationSec: pl.defaultImageDurationSec,
-        transitionType: pl.transitionType === 'none' ? 'none' : 'fade',
+        transitionType: normalizeTransitionType(pl.transitionType, 'fade'),
         items: signedItems,
       };
     }
