@@ -22,6 +22,7 @@ import {
   users,
 } from '../db/schema.ts';
 import { ensureSeeded } from '../db/seed.ts';
+import { SLIDE_TRANSITION_VALUES } from '../lib/transitions.ts';
 import { hashToken, requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.ts';
 import { recordActivity } from '../services/audit.ts';
 import { createPublishJob, getRecentPublishJobs } from '../services/manifest.ts';
@@ -888,7 +889,7 @@ const createPlaylistSchema = z.object({
   description: z.string().max(500).optional().nullable(),
   outletId: z.string().uuid().optional().nullable(),
   defaultImageDurationSec: z.number().int().min(2).max(300).default(10),
-  transitionType: z.enum(['fade', 'none']).default('fade'),
+  transitionType: z.enum(SLIDE_TRANSITION_VALUES).default('fade'),
 });
 
 router.post('/playlists', requirePermission('playlists:write'), async (req: AuthRequest, res) => {
@@ -932,7 +933,7 @@ const updatePlaylistSchema = z.object({
   description: z.string().max(500).optional().nullable(),
   outletId: z.string().uuid().optional().nullable(),
   defaultImageDurationSec: z.number().int().min(2).max(300).optional(),
-  transitionType: z.enum(['fade', 'none']).optional(),
+  transitionType: z.enum(SLIDE_TRANSITION_VALUES).optional(),
   isActive: z.boolean().optional(),
 });
 
@@ -980,7 +981,7 @@ const savePlaylistItemsSchema = z.object({
       mediaId: z.string().uuid(),
       durationSec: z.number().int().min(2).max(600).nullable().optional(),
       playToCompletion: z.boolean().default(true),
-      transitionType: z.enum(['fade', 'none']).nullable().optional(),
+      transitionType: z.enum(SLIDE_TRANSITION_VALUES).nullable().optional(),
     })
   ),
 });
